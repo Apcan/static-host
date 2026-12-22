@@ -4,13 +4,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-    paths:
-      - "**.go"
-      - "admin.html"
-      - "go.mod"
-      - "go.sum"
-      - "Dockerfile"
-      - ".github/workflows/docker.yml"
+    # 不用 paths 过滤：paths 会同时作用于 tag 推送，可能导致打 tag 不触发构建/Release。
+    # 公开仓库 Actions 免费，文档类提交多跑一次构建可接受。
   workflow_dispatch:
 
 concurrency:
@@ -111,3 +106,28 @@ jobs:
           done
           curl -fs http://127.0.0.1:18081/healthz
           docker rm -f smoke
+
+  release:
+    # 只在打 v* tag 时创建 GitHub Release；日常 push main 只更新 latest 镜像
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: docker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: docker-compose.yml
+          body: |
+            ## Docker 镜像
+
+            ```bash
+            docker pull apcan/static-host:${{ github.ref_name }}
+            # 备选 GHCR
+            docker pull ghcr.io/apcan/static-host:${{ github.ref_name }}
+            ```
+
+            双架构：linux/amd64 + linux/arm64。部署见仓库 README，compose 文件附在下方附件。
