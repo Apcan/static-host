@@ -1,0 +1,21 @@
+services:
+  static-host:
+    # 默认 Docker Hub 镜像；GHCR 备选：ghcr.io/apcan/static-host:latest
+    image: apcan/static-host:latest
+    container_name: static-host
+    restart: unless-stopped
+    ports:
+      # 公开静态资源端口（可直接对外，或经反代）
+      - "8080:8080"
+      # 管理端端口：只绑本机回环，绝不能直接暴露公网绕过 tinyauth。
+      # 反代与容器同机时，反代 upstream 走 127.0.0.1:8081；
+      # 反代在同一 Docker 网络时，可删掉这一行、只走容器名 static-host:8081。
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./data:/data
+    environment:
+      # 公开基础 URL，用于管理端拼链接（改成你的静态资源域名）
+      PUBLIC_BASE_URL: "https://s.example.com"
+      SESSION_HOURS: "24"        # 密码/QS 登录 cookie 时长（小时），首次启动种子化，之后以管理端设置为准
+      MAX_UPLOAD_MB: "50"        # 单文件大小上限 MB，同上
+      TRUST_PROXY: "true"        # 信任 X-Forwarded-For 记录真实 IP（前面有反代时保持 true）

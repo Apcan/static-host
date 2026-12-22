@@ -1,0 +1,113 @@
+name: Build and push image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "**.go"
+      - "admin.html"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go vet ./...
+      - run: go test ./...
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME || 'apcan' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Docker Hub 可选：未配置 DOCKERHUB_TOKEN secret 时跳过，不让 workflow 失败
+      - name: Login Docker Hub (optional)
+        if: env.DOCKERHUB_TOKEN != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+
+      - name: Compute tags
+        id: tags
+        run: |
+          TAGS="ghcr.io/apcan/static-host:sha-${GITHUB_SHA::7}"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            TAGS="$TAGS,ghcr.io/apcan/static-host:latest"
+          fi
+          case "$GITHUB_REF" in
+            refs/tags/v*) TAGS="$TAGS,ghcr.io/apcan/static-host:${GITHUB_REF#refs/tags/}" ;;
+          esac
+          if [ -n "$DOCKERHUB_TOKEN" ]; then
+            DH="docker.io/${DOCKERHUB_USERNAME}/static-host"
+            TAGS="$TAGS,$DH:sha-${GITHUB_SHA::7}"
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              TAGS="$TAGS,$DH:latest"
+            fi
+            case "$GITHUB_REF" in
+              refs/tags/v*) TAGS="$TAGS,$DH:${GITHUB_REF#refs/tags/}" ;;
+            esac
+          else
+            echo "DOCKERHUB_TOKEN not configured, skipping Docker Hub push (GHCR only)"
+          fi
+          echo "tags=$TAGS" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+          sbom: false
+
+      - name: Smoke test image
+        run: |
+          docker run -d --name smoke -p 18080:8080 -p 18081:8081 ghcr.io/apcan/static-host:sha-${GITHUB_SHA::7}
+          for i in $(seq 1 20); do
+            curl -fs http://127.0.0.1:18081/healthz && break
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:18081/healthz
+          # 重启同一容器验证数据目录幂等启动
+          docker restart smoke
+          for i in $(seq 1 20); do
+            curl -fs http://127.0.0.1:18081/healthz && break
+            sleep 1
+          done
+          curl -fs http://127.0.0.1:18081/healthz
+          docker rm -f smoke
