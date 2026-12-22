@@ -29,7 +29,17 @@ button.btn.small{padding:4px 10px;font-size:12px}
 #drop.over{border-color:#4a7dff;background:#eef3ff}
 .keybox{background:#fff8e1;border:1px solid #f0d48a;border-radius:8px;padding:12px;margin:10px 0;word-break:break-all;overflow:hidden}
 .keybox pre{white-space:pre-wrap;word-break:break-all;overflow-wrap:anywhere;background:#fff;border:1px solid #eee;border-radius:8px;padding:10px;margin:10px 0;max-width:100%}
-@media(max-width:640px){th,td{padding:6px 4px}main{padding:10px}}
+.badge{white-space:nowrap}
+@media(max-width:640px){
+ main{padding:10px}.card{padding:14px}header{padding:12px}
+ .row>*{min-width:calc(50% - 5px)}
+ table,tbody{display:block}
+ table tr{display:block;border:1px solid #eee;border-radius:10px;padding:8px 12px;margin-bottom:10px}
+ table tr:has(th){display:none}
+ table td{display:flex;justify-content:space-between;align-items:center;gap:14px;border:0;padding:5px 0;text-align:right}
+ table td::before{content:attr(data-label);color:#999;font-size:12px;text-align:left;flex-shrink:0}
+ table td button{margin:2px 0 2px 6px}
+}
 </style></head><body>
 <header><h1>static-host 管理端</h1>
 <nav>
@@ -120,7 +130,7 @@ async function loadSites(){
   $('site-list').innerHTML='<table><tr><th>path</th><th>标题</th><th>模式</th><th>文件</th><th>凭证</th><th>成功访问</th><th>操作</th></tr>'+
     sites.map(s=>`<tr><td class="mono">/${esc(s.slug)}/</td><td>${esc(s.title)}</td>
     <td><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span>${s.enabled?'':' <span class="badge fail">已停用</span>'}</td>
-    <td>${s.file_count}</td><td>${s.credential_count}</td><td>${s.access_hits}</td>
+    <td>${s.file_count??0}</td><td>${s.credential_count??0}</td><td>${s.access_hits??0}</td>
     <td><button class="btn small" onclick="openSite('${s.id}')">管理</button>
     <button class="btn small gray" onclick="copyText('${publicURL(s.slug)}')">复制链接</button></td></tr>`).join('')+'</table>';
 }
@@ -288,5 +298,10 @@ async function loadAudit(){const logs=await api('GET','/api/audit');
    logs.map(l=>`<tr><td>${esc(l.ts.slice(0,19).replace('T',' '))}</td><td>${esc(l.actor)}</td>
    <td class="mono">${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join('')+'</table>':'<p class="hint">暂无</p>';}
 
+// 手机端表格变卡片：把表头写到每个单元格的 data-label 上做左列标签
+new MutationObserver(()=>document.querySelectorAll('table:not([data-l])').forEach(tb=>{
+ tb.dataset.l=1;const heads=[...tb.querySelectorAll('th')].map(th=>th.textContent);
+ tb.querySelectorAll('tr').forEach(tr=>[...tr.children].forEach((td,i)=>{if(td.tagName==='TD')td.dataset.label=heads[i]||'';}));
+})).observe(document.body,{childList:true,subtree:true});
 (async()=>{await loadSettings().catch(()=>{});loadSites();})();
 </script></body></html>

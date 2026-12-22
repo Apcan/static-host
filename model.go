@@ -22,9 +22,9 @@ type Site struct {
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
-	FileCount  int        `json:"file_count,omitempty"`
-	CredCount  int        `json:"credential_count,omitempty"`
-	AccessHits int        `json:"access_hits,omitempty"`
+	FileCount  int        `json:"file_count"`
+	CredCount  int        `json:"credential_count"`
+	AccessHits int        `json:"access_hits"`
 }
 
 type FileMeta struct {
