@@ -393,6 +393,25 @@ func (a *App) apiSettings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// adminBaseURL 从当前请求推导管理端对外地址（反代后看 X-Forwarded-*）。
+func adminBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if p := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]); p == "https" || p == "http" {
+		scheme = p
+	}
+	host := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+	if host == "" {
+		host = r.Host
+	}
+	if host == "" || strings.ContainsAny(host, " /\\") {
+		return "http://<管理端域名>"
+	}
+	return scheme + "://" + host
+}
+
 func (a *App) apiMCPTokens(w http.ResponseWriter, r *http.Request, rest []string) {
 	if len(rest) == 0 {
 		switch r.Method {
@@ -422,11 +441,9 @@ func (a *App) apiMCPTokens(w http.ResponseWriter, r *http.Request, rest []string
 				return
 			}
 			a.store.insertAudit("admin", "create_mcp_token", in.Label+" ("+in.Scope+")")
-			base := a.settings().PublicBaseURL
-			adminBase := "http://<管理端域名>"
-			if base != "" {
-				adminBase = base
-			}
+			// MCP 在管理端端口上，地址必须用管理端域名（当前请求的 Host），
+			// 不能用公开基础 URL——那是 8080 静态端的域名，拼出来连不上。
+			adminBase := adminBaseURL(r)
 			snippet := map[string]any{
 				"mcpServers": map[string]any{
 					"static-host": map[string]any{
