@@ -33,7 +33,10 @@ func (w *countingWriter) Write(b []byte) (int, error) {
 func (a *App) clientIP(r *http.Request) string {
 	if a.cfg.TrustProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(strings.Split(xff, ",")[0])
+			// 取最后一段：那是紧邻的受信反代追加的真实来源；
+			// 第一段是访客可自填的，拿它做 PIN 限流键会被换着填绕过锁定。
+			parts := strings.Split(xff, ",")
+			return strings.TrimSpace(parts[len(parts)-1])
 		}
 		if xri := r.Header.Get("X-Real-IP"); xri != "" {
 			return strings.TrimSpace(xri)

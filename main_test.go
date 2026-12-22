@@ -400,3 +400,19 @@ func TestMCP(t *testing.T) {
 	}
 	fmt.Println("mcp ok")
 }
+
+// X-Forwarded-For 第一段访客可自填（Nginx $proxy_add_x_forwarded_for 会保留它），
+// 限流/日志必须用反代追加的最后一段，否则换着填假 IP 就能绕过 PIN 锁定。
+func TestClientIPUsesLastForwardedFor(t *testing.T) {
+	e := newTestEnv(t)
+	req := httptest.NewRequest("GET", "/x/", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("X-Forwarded-For", "1.2.3.4, 203.0.113.9")
+	if got := e.app.clientIP(req); got != "203.0.113.9" {
+		t.Fatalf("clientIP = %q, want last XFF entry 203.0.113.9", got)
+	}
+	req.Header.Set("X-Forwarded-For", "203.0.113.9")
+	if got := e.app.clientIP(req); got != "203.0.113.9" {
+		t.Fatalf("clientIP single = %q, want 203.0.113.9", got)
+	}
+}

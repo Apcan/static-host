@@ -5,8 +5,11 @@ services:
     container_name: static-host
     restart: unless-stopped
     ports:
-      # 公开静态资源端口（可直接对外，或经反代）
-      - "8080:8080"
+      # 公开静态资源端口：默认也只绑回环，经反代（静态域名）对外。
+      # 若要 8080 直接对外（不经反代），改成 "8080:8080" 的同时必须把
+      # TRUST_PROXY 改为 "false"，否则访客自填 X-Forwarded-For 就能
+      # 绕过六位密码的失败限流锁定、伪造访问记录 IP。
+      - "127.0.0.1:8080:8080"
       # 管理端端口：只绑本机回环，绝不能直接暴露公网绕过 tinyauth。
       # 反代与容器同机时，反代 upstream 走 127.0.0.1:8081；
       # 反代在同一 Docker 网络时，可删掉这一行、只走容器名 static-host:8081。
