@@ -91,6 +91,7 @@ type Settings struct {
 	MaxUploadMB   int      `json:"max_upload_mb"`
 	SessionHours  int      `json:"session_hours"`
 	PublicBaseURL string   `json:"public_base_url"`
+	AdminTitle    string   `json:"admin_title"`
 }
 
 type MCPToken struct {

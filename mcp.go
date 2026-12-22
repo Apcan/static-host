@@ -194,6 +194,7 @@ func mcpToolDefs() []map[string]any {
 				"max_upload_mb":   prop("integer", "单文件大小上限 MB"),
 				"session_hours":   prop("integer", "密码/QS 登录 cookie 时长（小时）"),
 				"public_base_url": prop("string", "公开基础 URL，用于拼链接"),
+				"admin_title":     prop("string", "管理端左上角名称，空=默认"),
 			}, nil),
 	}
 }
@@ -414,6 +415,9 @@ func (a *App) callMCPTool(token *MCPToken, name string, rawArgs json.RawMessage)
 		}
 		if _, ok := args["public_base_url"]; ok {
 			s.PublicBaseURL = str("public_base_url")
+		}
+		if _, ok := args["admin_title"]; ok {
+			s.AdminTitle = str("admin_title")
 		}
 		if err := a.saveSettings(s); err != nil {
 			return nil, err

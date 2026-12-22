@@ -55,7 +55,12 @@ func (a *App) settings() Settings {
 	if sessionHours <= 0 {
 		sessionHours = 24
 	}
+	title := strings.TrimSpace(a.store.getSetting("admin_title", ""))
+	if title == "" {
+		title = "静态资源托管"
+	}
 	return Settings{
+		AdminTitle:    title,
 		AllowedExts:   exts,
 		MaxUploadMB:   maxMB,
 		SessionHours:  sessionHours,
@@ -80,10 +85,15 @@ func (a *App) saveSettings(s Settings) error {
 	if s.SessionHours <= 0 || s.SessionHours > 24*365 {
 		return fmt.Errorf("session_hours 不合法")
 	}
+	title := strings.TrimSpace(s.AdminTitle)
+	if len([]rune(title)) > 40 {
+		return fmt.Errorf("管理端名称太长（最多 40 字）")
+	}
 	a.store.setSetting("allowed_exts", strings.Join(exts, ","))
 	a.store.setSetting("max_upload_mb", strconv.Itoa(s.MaxUploadMB))
 	a.store.setSetting("session_hours", strconv.Itoa(s.SessionHours))
 	a.store.setSetting("public_base_url", strings.TrimRight(s.PublicBaseURL, "/"))
+	a.store.setSetting("admin_title", title)
 	return nil
 }
 

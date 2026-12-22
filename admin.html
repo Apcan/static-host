@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>static-host 管理端</title>
+<title>静态资源托管</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f5f6f8;color:#222}
 header{background:#1f2733;color:#fff;padding:14px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
@@ -41,7 +41,7 @@ button.btn.small{padding:4px 10px;font-size:12px}
  table td button{margin:2px 0 2px 6px}
 }
 </style></head><body>
-<header><h1>static-host 管理端</h1>
+<header><h1 id="admin-title">静态资源托管</h1>
 <nav>
 <button data-tab="sites" class="active">静态地址</button>
 <button data-tab="logs">访问记录</button>
@@ -82,7 +82,8 @@ button.btn.small{padding:4px 10px;font-size:12px}
 
 <section id="tab-settings" style="display:none">
   <div class="card"><h2>全局设置</h2>
-    <label>扩展名白名单（逗号分隔）<input id="set-exts"></label>
+    <label>管理端名称（左上角显示，留空用默认）<input id="set-title" placeholder="静态资源托管" maxlength="40"></label>
+    <label style="display:block;margin-top:10px">扩展名白名单（逗号分隔）<input id="set-exts"></label>
     <div class="row" style="margin-top:10px">
       <label>单文件上限 MB<input id="set-maxmb" type="number"></label>
       <label>登录 cookie 时长（小时）<input id="set-session" type="number"></label>
@@ -272,13 +273,14 @@ function exportCSV(){const q=new URLSearchParams({site_id:$('log-site').value,su
 async function cleanupLogs(){const days=prompt('删除多少天之前的访问记录？','90');if(days===null)return;
   const d=await api('POST','/api/logs/cleanup',{days:parseInt(days)});alert('已删除 '+d.deleted+' 条');loadLogs(1);}
 
-async function loadSettings(){settings=await api('GET','/api/settings');
+function applyTitle(){const t=settings.admin_title||'静态资源托管';$('admin-title').textContent=t;document.title=t;}
+async function loadSettings(){settings=await api('GET','/api/settings');applyTitle();$('set-title').value=settings.admin_title||'';
   $('set-exts').value=settings.allowed_exts.join(',');$('set-maxmb').value=settings.max_upload_mb;
   $('set-session').value=settings.session_hours;$('set-base').value=settings.public_base_url||'';}
 async function saveSettings(){
   try{settings=await api('PUT','/api/settings',{allowed_exts:$('set-exts').value.split(','),
    max_upload_mb:parseInt($('set-maxmb').value),session_hours:parseInt($('set-session').value),
-   public_base_url:$('set-base').value});alert('已保存');}catch(e){alert(e.message);}}
+   public_base_url:$('set-base').value,admin_title:$('set-title').value});applyTitle();alert('已保存');}catch(e){alert(e.message);}}
 async function loadTokens(){const toks=await api('GET','/api/mcp-tokens');
   $('tok-list').innerHTML=toks.length?'<table><tr><th>备注</th><th>权限</th><th>创建</th><th>最后使用</th><th>操作</th></tr>'+
    toks.map(t=>`<tr><td>${esc(t.label)}</td><td>${t.scope==='write'?'读写':'只读'}</td>
