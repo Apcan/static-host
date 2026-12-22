@@ -115,7 +115,13 @@ async function api(method,url,body){
   if(!r.ok)throw new Error(data.error||('HTTP '+r.status));
   return data;
 }
-function copyText(t){navigator.clipboard.writeText(t).then(()=>alert('已复制'));}
+async function copyText(t){
+  try{await navigator.clipboard.writeText(t);alert('已复制');return;}catch(e){}
+  const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
+  document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');alert('已复制');}catch(e){alert('复制失败，请长按手动复制');}
+  ta.remove();
+}
 function publicURL(slug){return (settings.public_base_url||location.origin.replace(/:\d+$/,''))+ '/'+slug+'/';}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.remove('active'));b.classList.add('active');
@@ -290,9 +296,10 @@ async function loadTokens(){const toks=await api('GET','/api/mcp-tokens');
 async function createToken(){
   const d=await api('POST','/api/mcp-tokens',{label:$('tok-label').value,scope:$('tok-scope').value});
   const snippet=JSON.stringify(d.config_snippet,null,2);
+  window._mcpSnippet=snippet;
   $('tok-result').innerHTML=`<div class="keybox"><b>Token（只显示这一次）</b><br><span class="mono">${esc(d.token)}</span>
   <pre class="mono">${esc(snippet)}</pre>
-  <button class="btn small" onclick="copyText(\`${snippet.replace(/`/g,'')}\`)">复制 MCP 配置</button></div>`;
+  <button class="btn small" onclick="copyText(window._mcpSnippet)">复制 MCP 配置</button></div>`;
   loadTokens();}
 async function deleteToken(id){if(!confirm('吊销这个 Token？'))return;await api('DELETE','/api/mcp-tokens/'+id);loadTokens();}
 async function loadAudit(){const logs=await api('GET','/api/audit');
