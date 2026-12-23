@@ -388,7 +388,7 @@ button:active{background:#3a68dd}
 <div class="card"><h1>%s</h1><p>请输入六位访问密码</p>%s
 <form method="post" action="">
 <input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6"
- autocomplete="one-time-code" autofocus placeholder="••••••">
+ autocomplete="one-time-code" autofocus>
 <button type="submit">进入</button></form></div>
 </body></html>`, html.EscapeString(title), html.EscapeString(title), errHTML)
 }
