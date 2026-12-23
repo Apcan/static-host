@@ -111,6 +111,36 @@ button.btn.small{padding:6px 14px;font-size:13px;font-weight:500}
 .toolbar h2{flex:1;margin:0}
 .form-col{display:flex;flex-direction:column;gap:14px;text-align:left}
 .form-col label{display:block}
+
+/* 自定义下拉（替代原生 select 弹层） */
+.cs{position:relative;margin-top:4px}
+.cs-btn{width:100%;display:flex;align-items:center;gap:8px;padding:11px 14px;border:1px solid var(--input-border);
+ border-radius:12px;background:var(--input-bg);color:var(--label);font-size:15px;cursor:pointer;text-align:left;transition:border-color .15s,box-shadow .15s}
+.cs-btn span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cs-btn svg{width:16px;height:16px;color:var(--secondary);flex:none;transition:transform .2s}
+.cs.open .cs-btn{border-color:var(--blue);box-shadow:0 0 0 4px rgba(0,122,255,.16)}
+.cs.open .cs-btn svg{transform:rotate(180deg)}
+.cs-menu{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:40;background:var(--card);
+ border:.5px solid var(--separator);border-radius:14px;box-shadow:0 16px 44px rgba(0,0,0,.18);
+ padding:5px;max-height:264px;overflow-y:auto;display:none;animation:pop .16s cubic-bezier(.2,1.2,.3,1)}
+.cs.open .cs-menu{display:block}
+.cs-opt{display:flex;align-items:center;gap:8px;width:100%;padding:9px 11px;border:0;border-radius:9px;
+ background:transparent;color:var(--label);font-size:14.5px;cursor:pointer;text-align:left}
+.cs-opt:hover{background:var(--fill2)}
+.cs-opt .tick{width:16px;height:16px;color:var(--blue);visibility:hidden;flex:none}
+.cs-opt.sel{font-weight:600}.cs-opt.sel .tick{visibility:visible}
+.row .cs{flex:1;min-width:150px;margin-top:0}
+label .cs{margin-top:4px}
+/* 文件列表精简 */
+.file-name{font-weight:600;overflow-wrap:anywhere}
+.file-sub{color:var(--secondary);font-size:12.5px;margin-top:2px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+td.nowrap,th.nowrap{white-space:nowrap}
+td.ops-cell{white-space:nowrap}
+.paste-row{margin:14px 0 18px;text-align:center}
+.site-url-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.site-card .card-head{display:flex;align-items:flex-start;gap:10px}
+.site-card .card-head .slug{flex:1;min-width:0;overflow-wrap:anywhere}
+.switch-wrap{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--secondary);flex:none;padding-top:1px}
 /* Toast */
 #toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);z-index:60;opacity:0;pointer-events:none;
  background:rgba(40,40,42,.88);color:#fff;padding:11px 22px;border-radius:980px;font-size:14px;font-weight:500;
@@ -257,10 +287,11 @@ async function loadSites(){
   if(!sites.length){$('site-list').innerHTML='<p class="hint">还没有地址，点右上角新建。</p>';return;}
   $('site-list').innerHTML='<div class="site-grid">'+sites.map(s=>`
    <div class="site-card">
-    <div class="slug mono">/${esc(s.slug)}/</div>
-    <div class="title">${esc(s.title)||'—'}</div>
-    <div><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span>
-    ${s.enabled?'':'<span class="badge fail">已停用</span>'}</div>
+    <div class="card-head"><div class="slug mono">/${esc(s.slug)}/</div>
+     <label class="switch-wrap">${s.enabled?'启用':'停用'}
+      <input type="checkbox" ${s.enabled?'checked':''} onchange="toggleSite('${s.id}',this.checked)"></label></div>
+    ${s.title?`<div class="title">${esc(s.title)}</div>`:''}
+    <div style="margin-top:${'${s.title?0:8}px'}"><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span></div>
     <div class="stats" style="margin-top:12px">
       <span><b>${s.file_count??0}</b> 文件</span><span><b>${s.credential_count??0}</b> 凭证</span>
       <span><b>${s.access_hits??0}</b> 访问</span></div>
@@ -269,7 +300,11 @@ async function loadSites(){
       <button class="btn small gray" onclick="copyText('${publicURL(s.slug)}')">复制链接</button>
     </div>
    </div>`).join('')+'</div>';
-  icons();
+  icons();enhanceSelect($('log-site'));
+}
+async function toggleSite(id,enabled){
+  try{await api('PUT','/api/sites/'+id,{enabled});toast(enabled?'已启用':'已停用');loadSites();}
+  catch(e){toast(e.message);loadSites();}
 }
 function openCreateSite(){
  showLargeModal('新建静态地址',`<div class="form-col">
@@ -279,7 +314,7 @@ function openCreateSite(){
     <option value="protected">受保护（记录全部访问）</option>
     <option value="public">公开（不记录访问）</option></select></label>
   <button class="btn" onclick="createSite()">新建</button></div>`);
- setTimeout(()=>$('new-slug').focus(),60);
+ enhanceSelects($('modal'));setTimeout(()=>$('new-slug').focus(),60);
 }
 async function createSite(){
   try{const s=await api('POST','/api/sites',{slug:$('new-slug').value,title:$('new-title').value,mode:$('new-mode').value});
@@ -289,9 +324,9 @@ async function openSite(id,tab='files'){curTab=tab;
   const d=await api('GET','/api/sites/'+id);curSite=d.site;
   const s=d.site;
   showLargeModal('/'+s.slug+'/',`
-  <div style="margin-bottom:14px"><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span>
+  <div class="site-url-row"><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span>
   ${s.enabled?'':'<span class="badge fail">已停用</span>'}
-  <span class="mono hint" style="margin-left:8px">${esc(publicURL(s.slug))}</span>
+  <span class="mono hint">${esc(publicURL(s.slug))}</span>
   <button class="btn small gray" onclick="copyText('${publicURL(s.slug)}')">复制链接</button></div>
   <div class="seg">
     <button data-pane="files" class="${tab==='files'?'active':''}" onclick="switchPane('files')">文件</button>
@@ -301,7 +336,7 @@ async function openSite(id,tab='files'){curTab=tab;
   <div id="pane-files" style="display:${tab==='files'?'':'none'}">
     <div id="drop">拖拽文件到这里，或点击选择<br><span class="hint">白名单：${esc((settings.allowed_exts||[]).join('、'))}</span></div>
     <input type="file" id="file-input" style="display:none">
-    <p><button class="btn gray" onclick="openTextFile()"><i data-lucide="file-pen"></i>粘贴文本建文件</button></p>
+    <p class="paste-row"><button class="btn gray" onclick="openTextFile()"><i data-lucide="file-pen"></i>粘贴文本建文件</button></p>
     <div id="file-list"></div>
   </div>
   <div id="pane-creds" style="display:${tab==='creds'?'':'none'}">
@@ -323,7 +358,7 @@ async function openSite(id,tab='files'){curTab=tab;
       <button class="btn danger" onclick="deleteSite()">删除这个地址</button>
     </div>
   </div>`);
-  renderFiles(d.files);renderCreds(d.credentials);icons();
+  renderFiles(d.files);renderCreds(d.credentials);icons();enhanceSelects($('modal'));
   const drop=$('drop'),fi=$('file-input');
   drop.onclick=()=>fi.click();
   drop.ondragover=e=>{e.preventDefault();drop.classList.add('over');};
@@ -353,14 +388,29 @@ function openCreateCred(){
    <button class="btn" onclick="createCred()">添加</button>
    <button class="btn gray" onclick="openSite(curSite.id,'creds')">返回</button></div>`);
 }
+function fmtSize(n){if(n<1024)return n+' B';if(n<1048576)return (n/1024).toFixed(1)+' KB';return (n/1048576).toFixed(2)+' MB';}
+function reportSummary(f){
+  let r={};try{r=JSON.parse(f.report||'{}');}catch(e){}
+  if(r.yaml_check)return '<span class="badge ok">文本校验通过</span>';
+  const warn=[];
+  if(r.external_script)warn.push('外链脚本×'+r.external_script);
+  if(r.external_form)warn.push('外部表单×'+r.external_form);
+  if(r.iframes)warn.push('iframe×'+r.iframes);
+  if(r.meta_refresh)warn.push('自动跳转');
+  if(warn.length)return '<span class="badge pro">'+warn.join('、')+'</span>';
+  if(r.scripts)return '<span class="badge">含脚本×'+r.scripts+'</span>';
+  return '<span class="badge ok">检验通过</span>';
+}
 function renderFiles(files){
   if(!files.length){$('file-list').innerHTML='<p class="hint">暂无文件</p>';return;}
-  $('file-list').innerHTML='<table><tr><th>文件名</th><th>大小</th><th>类型</th><th>检验报告</th><th>更新</th><th>操作</th></tr>'+
-   files.map(f=>`<tr><td class="mono">${esc(f.name)}</td><td>${(f.size/1024).toFixed(1)}KB</td>
-   <td>${esc(f.mime)}${f.width?' '+f.width+'×'+f.height:''}</td>
-   <td class="mono">${esc(f.report||'')}</td><td>${esc((f.updated_at||'').slice(0,16).replace('T',' '))}</td>
-   <td><button class="btn small gray" onclick="showVersions('${esc(f.name)}')">历史版本</button>
-   <button class="btn small danger" onclick="deleteFile('${esc(f.name)}')">删除</button></td></tr>`).join('')+'</table><div id="versions"></div>';
+  $('file-list').innerHTML='<table><tr><th>文件</th><th class="nowrap">大小</th><th class="nowrap">更新</th><th class="nowrap">操作</th></tr>'+
+   files.map(f=>{const ext=(f.name.split('.').pop()||'').toUpperCase();
+   return `<tr><td><div class="file-name mono">${esc(f.name)}</div>
+   <div class="file-sub"><span>${esc(ext)}${f.width?' · '+f.width+'×'+f.height:''}</span>${reportSummary(f)}</div></td>
+   <td class="nowrap">${fmtSize(f.size)}</td>
+   <td class="nowrap" title="${esc(f.updated_at||'')}">${esc((f.updated_at||'').slice(5,16).replace('T',' '))}</td>
+   <td class="ops-cell"><button class="btn small gray" onclick="showVersions('${esc(f.name)}')">历史版本</button>
+   <button class="btn small danger" onclick="deleteFile('${esc(f.name)}')">删除</button></td></tr>`;}).join('')+'</table><div id="versions"></div>';
 }
 async function uploadFile(file){
   const fd=new FormData();fd.append('file',file);
@@ -478,10 +528,43 @@ async function loadAudit(){const logs=await api('GET','/api/audit');
    logs.map(l=>`<tr><td>${esc(l.ts.slice(0,19).replace('T',' '))}</td><td>${esc(l.actor)}</td>
    <td class="mono">${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join('')+'</table>':'<p class="hint">暂无</p>';}
 
+
+// 自定义下拉：隐藏原生 select（保留 value 供现有代码读取），弹层用自绘菜单
+function enhanceSelect(sel){
+  if(!sel)return;
+  let wrap=sel.closest('.cs');
+  if(!wrap){
+    wrap=document.createElement('div');wrap.className='cs';
+    sel.parentNode.insertBefore(wrap,sel);wrap.appendChild(sel);
+    sel.style.display='none';
+    const btn=document.createElement('button');btn.type='button';btn.className='cs-btn';
+    btn.innerHTML='<span></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
+    const menu=document.createElement('div');menu.className='cs-menu';
+    wrap.appendChild(btn);wrap.appendChild(menu);
+    btn.onclick=e=>{e.stopPropagation();
+      document.querySelectorAll('.cs.open').forEach(x=>{if(x!==wrap)x.classList.remove('open');});
+      wrap.classList.toggle('open');};
+  }
+  const btn=wrap.querySelector('.cs-btn'),menu=wrap.querySelector('.cs-menu');
+  const cur=sel.options[sel.selectedIndex];
+  btn.querySelector('span').textContent=cur?cur.textContent:'';
+  menu.innerHTML=[...sel.options].map(o=>
+    `<button type="button" class="cs-opt ${o.value===sel.value?'sel':''}" data-v="${esc(o.value)}">
+     <svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+     <span>${esc(o.textContent)}</span></button>`).join('');
+  menu.querySelectorAll('.cs-opt').forEach(b=>b.onclick=()=>{
+    sel.value=b.dataset.v;wrap.classList.remove('open');enhanceSelect(sel);
+    sel.dispatchEvent(new Event('change',{bubbles:true}));});
+}
+function enhanceSelects(root=document){root.querySelectorAll('select').forEach(enhanceSelect);}
+document.addEventListener('click',()=>document.querySelectorAll('.cs.open').forEach(x=>x.classList.remove('open')));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.cs.open').forEach(x=>x.classList.remove('open'));});
+
 // 手机端表格变卡片：把表头写到每个单元格的 data-label 上做左列标签
 new MutationObserver(()=>document.querySelectorAll('table:not([data-l])').forEach(tb=>{
  tb.dataset.l=1;const heads=[...tb.querySelectorAll('th')].map(th=>th.textContent);
  tb.querySelectorAll('tr').forEach(tr=>[...tr.children].forEach((td,i)=>{if(td.tagName==='TD')td.dataset.label=heads[i]||'';}));
 })).observe(document.body,{childList:true,subtree:true});
+enhanceSelects();
 (async()=>{await loadSettings().catch(()=>{});loadSites();})();
 </script></body></html>
