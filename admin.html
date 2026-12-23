@@ -88,6 +88,29 @@ button.btn.small{padding:6px 14px;font-size:13px;font-weight:500}
 #modal input{margin:0 0 16px;text-align:center}
 #modal .actions{display:flex;gap:10px}
 #modal .actions button{flex:1;padding:12px}
+#modal.large{max-width:860px;max-height:88vh;overflow-y:auto;text-align:left}
+#modal.large h3{text-align:left}
+#modal .modal-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+#modal .modal-head h3{flex:1;margin:0}
+.icon-btn{background:var(--fill);border:0;width:32px;height:32px;border-radius:50%;cursor:pointer;color:var(--secondary);
+ display:flex;align-items:center;justify-content:center;flex:none}
+.icon-btn svg{width:16px;height:16px}
+.btn svg{width:16px;height:16px;vertical-align:-3px;margin-right:5px}
+.seg{display:flex;gap:2px;background:var(--fill);border-radius:10px;padding:2px;margin-bottom:16px}
+.seg button{flex:1;background:transparent;border:0;border-radius:8px;padding:7px;cursor:pointer;font-size:14px;font-weight:500;color:var(--label)}
+.seg button.active{background:var(--card);box-shadow:0 2px 8px rgba(0,0,0,.12);font-weight:600}
+.site-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
+.site-card{border:.5px solid var(--separator);border-radius:16px;padding:16px;background:var(--card);transition:box-shadow .2s}
+.site-card:hover{box-shadow:var(--shadow)}
+.site-card .slug{font-size:16px;font-weight:700}
+.site-card .title{color:var(--secondary);font-size:13px;margin:2px 0 10px;min-height:18px}
+.site-card .stats{display:flex;gap:16px;color:var(--secondary);font-size:13px;margin-bottom:14px}
+.site-card .stats b{color:var(--label);font-size:15px}
+.site-card .ops{display:flex;gap:8px}.site-card .ops .btn{flex:1}
+.toolbar{display:flex;gap:12px;align-items:center;margin-bottom:16px}
+.toolbar h2{flex:1;margin:0}
+.form-col{display:flex;flex-direction:column;gap:14px;text-align:left}
+.form-col label{display:block}
 /* Toast */
 #toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,20px);z-index:60;opacity:0;pointer-events:none;
  background:rgba(40,40,42,.88);color:#fff;padding:11px 22px;border-radius:980px;font-size:14px;font-weight:500;
@@ -108,7 +131,7 @@ button.btn.small{padding:6px 14px;font-size:13px;font-weight:500}
  #modal{border-radius:24px;animation:sheet .28s cubic-bezier(.2,1,.3,1)}
  @keyframes sheet{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
 }
-</style></head><body>
+</style><script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script></head><body>
 <header><h1 id="admin-title">静态资源托管</h1>
 <nav>
 <button data-tab="sites" class="active">静态地址</button>
@@ -117,17 +140,11 @@ button.btn.small{padding:6px 14px;font-size:13px;font-weight:500}
 </nav></header>
 <main>
 <section id="tab-sites">
-  <div class="card"><h2>新建静态地址</h2>
-    <div class="row">
-      <input id="new-slug" placeholder="path，如 client-a">
-      <input id="new-title" placeholder="标题（密码页显示）">
-      <select id="new-mode"><option value="protected">受保护（记访问记录）</option><option value="public">公开（不记记录）</option></select>
-      <button class="btn" onclick="createSite()">新建</button>
-    </div>
-    <p class="hint">path 只能小写字母、数字、连字符、下划线。公开地址不记录访问；受保护地址全部记录。</p>
+  <div class="card">
+    <div class="toolbar"><h2>静态地址</h2>
+      <button class="btn" onclick="openCreateSite()"><i data-lucide="plus"></i>新建地址</button></div>
+    <div id="site-list">加载中…</div>
   </div>
-  <div class="card"><h2>地址列表</h2><div id="site-list">加载中…</div></div>
-  <div class="card" id="detail" style="display:none"></div>
 </section>
 
 <section id="tab-logs" style="display:none">
@@ -175,7 +192,7 @@ button.btn.small{padding:6px 14px;font-size:13px;font-weight:500}
 <div id="modal-overlay"><div id="modal"></div></div>
 <div id="toast"></div>
 <script>
-let curSite=null, logPage=1, settings={};
+let curSite=null, curTab='files', logPage=1, settings={};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(method,url,body){
@@ -187,27 +204,36 @@ async function api(method,url,body){
 }
 
 let _toastTimer;
+function icons(){if(window.lucide)lucide.createIcons();}
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');
  clearTimeout(_toastTimer);_toastTimer=setTimeout(()=>t.classList.remove('show'),2600);}
 function showModal(html){$('modal').innerHTML=html;$('modal-overlay').classList.add('show');}
-function hideModal(){$('modal-overlay').classList.remove('show');}
+function hideModal(){$('modal-overlay').classList.remove('show');$('modal').className='';}
+function showLargeModal(title,html){
+ $('modal').className='large';
+ showModal(`<div class="modal-head"><h3>${esc(title)}</h3>
+  <button class="icon-btn" onclick="hideModal()"><i data-lucide="x"></i></button></div>${html}`);
+ icons();
+}
 $('modal-overlay').addEventListener('click',e=>{if(e.target.id==='modal-overlay')hideModal();});
 function confirmModal(title,msg,okText='确定',danger=false){
+ const prev=$('modal-overlay').classList.contains('show')?{html:$('modal').innerHTML,cls:$('modal').className}:null;
  return new Promise(res=>{
-  showModal(`<h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="actions">
+  $('modal').className='';showModal(`<h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="actions">
    <button class="btn gray" id="m-cancel">取消</button>
    <button class="btn ${danger?'danger':''}" id="m-ok">${esc(okText)}</button></div>`);
-  $('m-cancel').onclick=()=>{hideModal();res(false);};
+  $('m-cancel').onclick=()=>{if(prev&&curSite){openSite(curSite.id,curTab);}else hideModal();res(false);};
   $('m-ok').onclick=()=>{hideModal();res(true);};
  });}
 function promptModal(title,placeholder='',def='',inputmode=''){
+ const prev=$('modal-overlay').classList.contains('show')?{html:$('modal').innerHTML,cls:$('modal').className}:null;
  return new Promise(res=>{
-  showModal(`<h3>${esc(title)}</h3><input id="m-input" placeholder="${esc(placeholder)}" value="${esc(def)}" ${inputmode?`inputmode="${inputmode}"`:''}>
+  $('modal').className='';showModal(`<h3>${esc(title)}</h3><input id="m-input" placeholder="${esc(placeholder)}" value="${esc(def)}" ${inputmode?`inputmode="${inputmode}"`:''}>
    <div class="actions"><button class="btn gray" id="m-cancel">取消</button>
    <button class="btn" id="m-ok">确定</button></div>`);
   const inp=$('m-input');setTimeout(()=>{inp.focus();inp.select();},60);
   inp.onkeydown=e=>{if(e.key==='Enter')$('m-ok').click();};
-  $('m-cancel').onclick=()=>{hideModal();res(null);};
+  $('m-cancel').onclick=()=>{if(prev&&curSite){openSite(curSite.id,curTab);}else hideModal();res(null);};
   $('m-ok').onclick=()=>{const v=inp.value;hideModal();res(v);};
  });}
 async function copyText(t){
@@ -228,60 +254,104 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 async function loadSites(){
   const sites=await api('GET','/api/sites');
   $('log-site').innerHTML='<option value="">全部地址</option>'+sites.map(s=>`<option value="${s.id}">${esc(s.slug)}</option>`).join('');
-  if(!sites.length){$('site-list').innerHTML='<p class="hint">还没有地址，先在上面新建。</p>';return;}
-  $('site-list').innerHTML='<table><tr><th>path</th><th>标题</th><th>模式</th><th>文件</th><th>凭证</th><th>成功访问</th><th>操作</th></tr>'+
-    sites.map(s=>`<tr><td class="mono">/${esc(s.slug)}/</td><td>${esc(s.title)}</td>
-    <td><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span>${s.enabled?'':' <span class="badge fail">已停用</span>'}</td>
-    <td>${s.file_count??0}</td><td>${s.credential_count??0}</td><td>${s.access_hits??0}</td>
-    <td><button class="btn small" onclick="openSite('${s.id}')">管理</button>
-    <button class="btn small gray" onclick="copyText('${publicURL(s.slug)}')">复制链接</button></td></tr>`).join('')+'</table>';
+  if(!sites.length){$('site-list').innerHTML='<p class="hint">还没有地址，点右上角新建。</p>';return;}
+  $('site-list').innerHTML='<div class="site-grid">'+sites.map(s=>`
+   <div class="site-card">
+    <div class="slug mono">/${esc(s.slug)}/</div>
+    <div class="title">${esc(s.title)||'—'}</div>
+    <div><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span>
+    ${s.enabled?'':'<span class="badge fail">已停用</span>'}</div>
+    <div class="stats" style="margin-top:12px">
+      <span><b>${s.file_count??0}</b> 文件</span><span><b>${s.credential_count??0}</b> 凭证</span>
+      <span><b>${s.access_hits??0}</b> 访问</span></div>
+    <div class="ops">
+      <button class="btn small" onclick="openSite('${s.id}')">管理</button>
+      <button class="btn small gray" onclick="copyText('${publicURL(s.slug)}')">复制链接</button>
+    </div>
+   </div>`).join('')+'</div>';
+  icons();
+}
+function openCreateSite(){
+ showLargeModal('新建静态地址',`<div class="form-col">
+  <label>path（小写字母、数字、连字符、下划线）<input id="new-slug" placeholder="如 client-a"></label>
+  <label>标题（密码页显示）<input id="new-title" placeholder="如 客户A资料"></label>
+  <label>模式<select id="new-mode">
+    <option value="protected">受保护（记录全部访问）</option>
+    <option value="public">公开（不记录访问）</option></select></label>
+  <button class="btn" onclick="createSite()">新建</button></div>`);
+ setTimeout(()=>$('new-slug').focus(),60);
 }
 async function createSite(){
-  try{await api('POST','/api/sites',{slug:$('new-slug').value,title:$('new-title').value,mode:$('new-mode').value});
-  $('new-slug').value=$('new-title').value='';loadSites();}catch(e){toast(e.message);}
+  try{const s=await api('POST','/api/sites',{slug:$('new-slug').value,title:$('new-title').value,mode:$('new-mode').value});
+  hideModal();toast('已新建');loadSites();openSite(s.id);}catch(e){toast(e.message);}
 }
-async function openSite(id){
+async function openSite(id,tab='files'){curTab=tab;
   const d=await api('GET','/api/sites/'+id);curSite=d.site;
   const s=d.site;
-  $('detail').style.display='';
-  $('detail').innerHTML=`
-  <h2>/${esc(s.slug)}/ <span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span></h2>
-  <div class="row">
-    <input id="d-title" value="${esc(s.title)}" placeholder="标题">
-    <select id="d-mode"><option value="protected" ${s.mode==='protected'?'selected':''}>受保护</option><option value="public" ${s.mode==='public'?'selected':''}>公开</option></select>
-    <input id="d-entry" value="${esc(s.entry_file)}" placeholder="入口文件">
-    <select id="d-enabled"><option value="true" ${s.enabled?'selected':''}>启用</option><option value="false" ${!s.enabled?'selected':''}>停用</option></select>
-    <button class="btn" onclick="saveSite()">保存</button>
-    <button class="btn danger" onclick="deleteSite()">删除地址</button>
+  showLargeModal('/'+s.slug+'/',`
+  <div style="margin-bottom:14px"><span class="badge ${s.mode==='public'?'pub':'pro'}">${s.mode==='public'?'公开':'受保护'}</span>
+  ${s.enabled?'':'<span class="badge fail">已停用</span>'}
+  <span class="mono hint" style="margin-left:8px">${esc(publicURL(s.slug))}</span>
+  <button class="btn small gray" onclick="copyText('${publicURL(s.slug)}')">复制链接</button></div>
+  <div class="seg">
+    <button data-pane="files" class="${tab==='files'?'active':''}" onclick="switchPane('files')">文件</button>
+    <button data-pane="creds" class="${tab==='creds'?'active':''}" onclick="switchPane('creds')">访问凭证</button>
+    <button data-pane="settings" class="${tab==='settings'?'active':''}" onclick="switchPane('settings')">设置</button>
   </div>
-  <p class="hint">公开链接：<span class="mono">${esc(publicURL(s.slug))}</span>
-  <button class="btn small gray" onclick="copyText('${publicURL(s.slug)}')">复制</button></p>
-  <h3>文件</h3>
-  <div id="drop">拖拽文件到这里，或点击选择（白名单：${esc((settings.allowed_exts||[]).join(','))}）</div>
-  <input type="file" id="file-input" style="display:none">
-  <div id="file-list"></div>
-  <h3>粘贴文本 / HTML 建文件</h3>
-  <div class="row"><input id="text-name" placeholder="文件名，如 index.html"></div>
-  <textarea id="text-content" placeholder="把 HTML / JSON / YML 内容粘贴到这里"></textarea>
-  <p><button class="btn" onclick="saveText()">保存文件</button></p>
-  <h3>访问凭证</h3>
-  <div id="cred-list"></div>
-  <div class="row">
-    <input id="cred-label" placeholder="备注，如 客户A">
-    <input id="cred-pin" placeholder="六位 PIN（可空）" maxlength="6" inputmode="numeric">
-    <label style="display:flex;align-items:center;gap:10px;color:var(--label);font-size:14px"><input type="checkbox" id="cred-qs">生成 QS 密钥</label>
-    <input id="cred-max" type="number" placeholder="次数上限（0不限）">
-    <button class="btn" onclick="createCred()">添加凭证</button>
+  <div id="pane-files" style="display:${tab==='files'?'':'none'}">
+    <div id="drop">拖拽文件到这里，或点击选择<br><span class="hint">白名单：${esc((settings.allowed_exts||[]).join('、'))}</span></div>
+    <input type="file" id="file-input" style="display:none">
+    <p><button class="btn gray" onclick="openTextFile()"><i data-lucide="file-pen"></i>粘贴文本建文件</button></p>
+    <div id="file-list"></div>
   </div>
-  <div id="cred-result"></div>`;
-  renderFiles(d.files);renderCreds(d.credentials);
+  <div id="pane-creds" style="display:${tab==='creds'?'':'none'}">
+    <div class="toolbar"><span class="hint" style="flex:1">PIN 密码与 QS 直达密钥是两套独立凭证</span>
+    <button class="btn" onclick="openCreateCred()"><i data-lucide="plus"></i>添加凭证</button></div>
+    <div id="cred-list"></div>
+  </div>
+  <div id="pane-settings" style="display:${tab==='settings'?'':'none'}">
+    <div class="form-col">
+      <label>标题（密码页显示）<input id="d-title" value="${esc(s.title)}"></label>
+      <label>模式<select id="d-mode">
+        <option value="protected" ${s.mode==='protected'?'selected':''}>受保护（记录全部访问）</option>
+        <option value="public" ${s.mode==='public'?'selected':''}>公开（不记录访问）</option></select></label>
+      <label>入口文件<input id="d-entry" value="${esc(s.entry_file)}"></label>
+      <label>状态<select id="d-enabled">
+        <option value="true" ${s.enabled?'selected':''}>启用</option>
+        <option value="false" ${!s.enabled?'selected':''}>停用</option></select></label>
+      <button class="btn" onclick="saveSite()">保存</button>
+      <button class="btn danger" onclick="deleteSite()">删除这个地址</button>
+    </div>
+  </div>`);
+  renderFiles(d.files);renderCreds(d.credentials);icons();
   const drop=$('drop'),fi=$('file-input');
   drop.onclick=()=>fi.click();
   drop.ondragover=e=>{e.preventDefault();drop.classList.add('over');};
   drop.ondragleave=()=>drop.classList.remove('over');
   drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');if(e.dataTransfer.files[0])uploadFile(e.dataTransfer.files[0]);};
   fi.onchange=()=>{if(fi.files[0])uploadFile(fi.files[0]);};
-  $('detail').scrollIntoView({behavior:'smooth'});
+}
+function switchPane(name){curTab=name;
+  document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('active',b.dataset.pane===name));
+  ['files','creds','settings'].forEach(n=>$('pane-'+n).style.display=n===name?'':'none');
+}
+function openTextFile(){
+  showLargeModal('粘贴文本建文件',`<div class="form-col">
+   <label>文件名<input id="text-name" placeholder="如 index.html"></label>
+   <label>内容<textarea id="text-content" placeholder="把 HTML / JSON / YML 内容粘贴到这里"></textarea></label>
+   <button class="btn" onclick="saveText()">保存文件</button>
+   <button class="btn gray" onclick="openSite(curSite.id,'files')">返回</button></div>`);
+}
+function openCreateCred(){
+  showLargeModal('添加访问凭证',`<div class="form-col">
+   <label>备注<input id="cred-label" placeholder="如 客户A"></label>
+   <label>六位 PIN（留空则不用密码）<input id="cred-pin" maxlength="6" inputmode="numeric" placeholder="如 123456"></label>
+   <label style="display:flex;align-items:center;gap:10px;color:var(--label);font-size:14px">
+     <input type="checkbox" id="cred-qs">生成 QS 直达密钥</label>
+   <label>次数上限（0 = 不限）<input id="cred-max" type="number" placeholder="0"></label>
+   <p class="hint">PIN 和 QS 至少选一个。</p>
+   <button class="btn" onclick="createCred()">添加</button>
+   <button class="btn gray" onclick="openSite(curSite.id,'creds')">返回</button></div>`);
 }
 function renderFiles(files){
   if(!files.length){$('file-list').innerHTML='<p class="hint">暂无文件</p>';return;}
@@ -297,15 +367,14 @@ async function uploadFile(file){
   const r=await fetch('/api/sites/'+curSite.id+'/files',{method:'POST',body:fd});
   const d=await r.json().catch(()=>({}));
   if(!r.ok){toast(d.error||'上传失败');return;}
-  toast('上传成功：'+d.name+(d.report?'\n检验报告：'+d.report:''));
-  openSite(curSite.id);loadSites();
+  toast('上传成功：'+d.name);openSite(curSite.id,'files');loadSites();
 }
 async function saveText(){
   try{const d=await api('POST','/api/sites/'+curSite.id+'/files/text',{name:$('text-name').value,content:$('text-content').value});
-  toast('已保存：'+d.name+(d.report?'\n检验报告：'+d.report:''));openSite(curSite.id);loadSites();}catch(e){toast(e.message);}
+  toast('已保存：'+d.name);openSite(curSite.id,'files');loadSites();}catch(e){toast(e.message);}
 }
 async function deleteFile(name){if(!await confirmModal('删除文件','确定删除 '+name+'？','删除',true))return;
-  await api('DELETE','/api/sites/'+curSite.id+'/files?name='+encodeURIComponent(name));openSite(curSite.id);loadSites();}
+  await api('DELETE','/api/sites/'+curSite.id+'/files?name='+encodeURIComponent(name));openSite(curSite.id,'files');loadSites();}
 async function showVersions(name){
   const vs=await api('GET','/api/sites/'+curSite.id+'/versions?name='+encodeURIComponent(name));
   $('versions').innerHTML=vs.length?'<h3>'+esc(name)+' 历史版本</h3>'+vs.map(v=>
@@ -313,14 +382,14 @@ async function showVersions(name){
     <button class="btn small gray" onclick="rollback('${v.id}')">回滚到此版</button></p>`).join('')
    :'<p class="hint">无历史版本</p>';
 }
-async function rollback(vid){await api('POST','/api/sites/'+curSite.id+'/versions/rollback',{version_id:vid});toast('已回滚');openSite(curSite.id);}
+async function rollback(vid){await api('POST','/api/sites/'+curSite.id+'/versions/rollback',{version_id:vid});toast('已回滚');openSite(curSite.id,'files');}
 async function saveSite(){
   try{await api('PUT','/api/sites/'+curSite.id,{title:$('d-title').value,mode:$('d-mode').value,
     entry_file:$('d-entry').value,enabled:$('d-enabled').value==='true'});
-  toast('已保存');loadSites();openSite(curSite.id);}catch(e){toast(e.message);}
+  toast('已保存');loadSites();openSite(curSite.id,'settings');}catch(e){toast(e.message);}
 }
 async function deleteSite(){if(!await confirmModal('删除地址','删除整个地址及全部文件/凭证？不可恢复','删除',true))return;
-  await api('DELETE','/api/sites/'+curSite.id);$('detail').style.display='none';loadSites();}
+  await api('DELETE','/api/sites/'+curSite.id);hideModal();toast('已删除');loadSites();}
 function renderCreds(creds){
   if(!creds.length){$('cred-list').innerHTML='<p class="hint">暂无凭证（受保护模式下无人能访问）</p>';return;}
   $('cred-list').innerHTML='<table><tr><th>备注</th><th>PIN</th><th>QS密钥</th><th>状态</th><th>已用/上限</th><th>最后访问</th><th>操作</th></tr>'+
@@ -337,25 +406,29 @@ function renderCreds(creds){
 function showQSKey(key,label){
   if(!key)return;
   const link=publicURL(curSite.slug)+'?k='+key;
-  $('cred-result').innerHTML=`<div class="keybox"><b>凭证「${esc(label)}」QS 密钥（只显示这一次，请立即复制保存）</b><br>
-  <span class="mono">${esc(key)}</span><br>直达链接：<span class="mono">${esc(link)}</span><br>
-  <button class="btn small" onclick="copyText('${link}')">复制直达链接</button>
-  <button class="btn small gray" onclick="copyText('${key}')">复制密钥</button></div>`;
+  window._qsLink=link;window._qsKey=key;
+  showLargeModal('QS 密钥已生成',`<div class="form-col">
+   <p class="hint">凭证「${esc(label)}」的密钥只显示这一次，请立即复制保存。</p>
+   <div class="keybox"><span class="mono">${esc(key)}</span><br><br>
+   直达链接：<span class="mono">${esc(link)}</span></div>
+   <button class="btn" onclick="copyText(window._qsLink)">复制直达链接</button>
+   <button class="btn gray" onclick="copyText(window._qsKey)">复制密钥</button>
+   <button class="btn gray" onclick="openSite(curSite.id,'creds')">完成</button></div>`);
 }
 async function createCred(){
   try{const d=await api('POST','/api/sites/'+curSite.id+'/credentials',{
     label:$('cred-label').value,pin:$('cred-pin').value,generate_qs:$('cred-qs').checked,
     max_uses:parseInt($('cred-max').value||'0')});
-  await openSite(curSite.id);showQSKey(d.qs_key,d.credential.label);loadSites();}catch(e){toast(e.message);}
+  loadSites();if(d.qs_key)showQSKey(d.qs_key,d.credential.label);else{toast('凭证已添加');openSite(curSite.id,'creds');}}catch(e){toast(e.message);}
 }
 async function resetPIN(id){const pin=await promptModal('重置 PIN','六位数字','','numeric');if(!pin)return;
-  try{await api('PUT','/api/sites/'+curSite.id+'/credentials/'+id,{pin});toast('PIN 已更新');openSite(curSite.id);}catch(e){toast(e.message);}}
+  try{await api('PUT','/api/sites/'+curSite.id+'/credentials/'+id,{pin});toast('PIN 已更新');openSite(curSite.id,'creds');}catch(e){toast(e.message);}}
 async function regenQS(id){if(!await confirmModal('重新生成 QS 密钥','旧密钥将立即失效','重新生成'))return;
   try{const d=await api('PUT','/api/sites/'+curSite.id+'/credentials/'+id,{generate_qs:true});
-  await openSite(curSite.id);showQSKey(d.qs_key,d.credential.label);}catch(e){toast(e.message);}}
-async function toggleCred(id,enabled){await api('PUT','/api/sites/'+curSite.id+'/credentials/'+id,{enabled});openSite(curSite.id);}
+  showQSKey(d.qs_key,d.credential.label);}catch(e){toast(e.message);}}
+async function toggleCred(id,enabled){await api('PUT','/api/sites/'+curSite.id+'/credentials/'+id,{enabled});openSite(curSite.id,'creds');}
 async function deleteCred(id){if(!await confirmModal('删除凭证','确定删除这条凭证？','删除',true))return;
-  await api('DELETE','/api/sites/'+curSite.id+'/credentials/'+id);openSite(curSite.id);loadSites();}
+  await api('DELETE','/api/sites/'+curSite.id+'/credentials/'+id);openSite(curSite.id,'creds');loadSites();}
 
 async function loadLogs(page){
   if(page<1)page=1;logPage=page;
@@ -392,9 +465,12 @@ async function createToken(){
   const d=await api('POST','/api/mcp-tokens',{label:$('tok-label').value,scope:$('tok-scope').value});
   const snippet=JSON.stringify(d.config_snippet,null,2);
   window._mcpSnippet=snippet;
-  $('tok-result').innerHTML=`<div class="keybox"><b>Token（只显示这一次）</b><br><span class="mono">${esc(d.token)}</span>
-  <pre class="mono">${esc(snippet)}</pre>
-  <button class="btn small" onclick="copyText(window._mcpSnippet)">复制 MCP 配置</button></div>`;
+  showLargeModal('MCP Token 已生成',`<div class="form-col">
+   <p class="hint">Token 只显示这一次，请立即复制保存。</p>
+   <div class="keybox"><span class="mono">${esc(d.token)}</span>
+   <pre class="mono">${esc(snippet)}</pre></div>
+   <button class="btn" onclick="copyText(window._mcpSnippet)">复制 MCP 配置</button>
+   <button class="btn gray" onclick="hideModal()">完成</button></div>`);
   loadTokens();}
 async function deleteToken(id){if(!await confirmModal('吊销 Token','吊销后该 Token 立即失效','吊销',true))return;await api('DELETE','/api/mcp-tokens/'+id);loadTokens();}
 async function loadAudit(){const logs=await api('GET','/api/audit');
