@@ -19,7 +19,7 @@ import (
 var reservedSlugs = map[string]bool{
 	"admin": true, "api": true, "mcp": true, "health": true, "healthz": true,
 	"favicon.ico": true, "robots.txt": true, "static": true, "assets": true,
-	"login": true, "logout": true, "www": true, "root": true,
+	"login": true, "s": true, "logout": true, "www": true, "root": true,
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,63}$`)

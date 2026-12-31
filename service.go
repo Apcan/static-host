@@ -106,6 +106,9 @@ type SiteInput struct {
 	EntryFile string     `json:"entry_file"`
 	Enabled   *bool      `json:"enabled"`
 	ExpiresAt *time.Time `json:"expires_at"`
+	// ExpiresSet 为 true 时才用 ExpiresAt 覆盖（null=清除），
+	// 否则只切换 enabled 等字段时不会误清过期时间。
+	ExpiresSet bool `json:"expires_set"`
 }
 
 func (a *App) createSite(in SiteInput) (*Site, error) {
@@ -178,7 +181,9 @@ func (a *App) updateSite(id string, in SiteInput) (*Site, error) {
 	if in.Enabled != nil {
 		site.Enabled = *in.Enabled
 	}
-	site.ExpiresAt = in.ExpiresAt
+	if in.ExpiresSet {
+		site.ExpiresAt = in.ExpiresAt
+	}
 	if err := a.store.updateSite(site); err != nil {
 		return nil, err
 	}
@@ -254,6 +259,7 @@ func (a *App) rollbackFile(siteID, versionID string) (*FileMeta, error) {
 // ---- credentials ----
 
 type CredentialInput struct {
+	FileName   string     `json:"file_name"` // 空=空间级；非空=只管这个文件
 	Label      string     `json:"label"`
 	PIN        string     `json:"pin"`
 	ClearPIN   bool       `json:"clear_pin"`
@@ -264,18 +270,29 @@ type CredentialInput struct {
 	MaxUses    *int       `json:"max_uses"`
 }
 
-// 返回 credential 与 QS 明文（仅生成时非空，只出现这一次）
-func (a *App) createCredential(siteID string, in CredentialInput) (*Credential, string, error) {
+// 返回 credential、QS 明文与短链随机码明文（都只在生成这一次出现，服务端只存哈希）
+func (a *App) createCredential(siteID string, in CredentialInput) (*Credential, string, string, error) {
 	site, err := a.store.siteByID(siteID)
 	if err != nil || site == nil {
-		return nil, "", fmt.Errorf("site 不存在")
+		return nil, "", "", fmt.Errorf("site 不存在")
 	}
 	if in.PIN == "" && !in.GenerateQS {
-		return nil, "", fmt.Errorf("至少设置 PIN 或生成 QS 密钥")
+		return nil, "", "", fmt.Errorf("至少设置 PIN 或生成 QS 密钥")
+	}
+	fileName := ""
+	if strings.TrimSpace(in.FileName) != "" {
+		clean, err := sanitizeFileName(in.FileName)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if meta, _ := a.store.getFile(siteID, clean); meta == nil {
+			return nil, "", "", fmt.Errorf("文件 %q 不存在，不能给它单独设访问限制", clean)
+		}
+		fileName = clean
 	}
 	now := time.Now()
 	cred := &Credential{
-		ID: randomID(), SiteID: siteID, Label: in.Label, Enabled: true,
+		ID: randomID(), SiteID: siteID, FileName: fileName, Label: in.Label, Enabled: true,
 		ExpiresAt: in.ExpiresAt, CreatedAt: now, UpdatedAt: now,
 	}
 	if in.Enabled != nil {
@@ -285,8 +302,8 @@ func (a *App) createCredential(siteID string, in CredentialInput) (*Credential, 
 		cred.MaxUses = *in.MaxUses
 	}
 	if in.PIN != "" {
-		if err := a.checkPINUnique(siteID, "", in.PIN); err != nil {
-			return nil, "", err
+		if err := a.checkPINUnique(siteID, fileName, "", in.PIN); err != nil {
+			return nil, "", "", err
 		}
 		cred.pinHash = hashPIN(in.PIN)
 	}
@@ -295,14 +312,18 @@ func (a *App) createCredential(siteID string, in CredentialInput) (*Credential, 
 		qsPlain = randomToken("k_")
 		cred.qsHash = hashToken(qsPlain)
 	}
+	shortPlain := randomShortCode()
+	cred.shortHash = hashToken(shortPlain)
 	if err := a.store.insertCredential(cred); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	saved, _ := a.store.credentialByID(cred.ID)
-	return saved, qsPlain, nil
+	return saved, qsPlain, shortPlain, nil
 }
 
-func (a *App) checkPINUnique(siteID, excludeCredID, pin string) error {
+// PIN 只要求在同一作用域（同一空间的空间级、或同一文件的文件级）内不重复，
+// 不同文件可以用同一个 PIN，访问时按文件上下文区分。
+func (a *App) checkPINUnique(siteID, fileName, excludeCredID, pin string) error {
 	if !validPINFormat(pin) {
 		return fmt.Errorf("PIN 必须是六位数字")
 	}
@@ -311,20 +332,20 @@ func (a *App) checkPINUnique(siteID, excludeCredID, pin string) error {
 		return err
 	}
 	for _, c := range creds {
-		if c.ID == excludeCredID || c.pinHash == "" {
+		if c.ID == excludeCredID || c.pinHash == "" || c.FileName != fileName {
 			continue
 		}
 		if verifyPIN(pin, c.pinHash) {
-			return fmt.Errorf("该 PIN 已被凭证「%s」使用，同一地址内 PIN 不可重复", c.Label)
+			return fmt.Errorf("该 PIN 已被凭证「%s」使用，同一作用域内 PIN 不可重复", c.Label)
 		}
 	}
 	return nil
 }
 
-func (a *App) updateCredential(credID string, in CredentialInput) (*Credential, string, error) {
+func (a *App) updateCredential(credID string, in CredentialInput) (*Credential, string, string, error) {
 	cred, err := a.store.credentialByID(credID)
 	if err != nil || cred == nil {
-		return nil, "", fmt.Errorf("凭证不存在")
+		return nil, "", "", fmt.Errorf("凭证不存在")
 	}
 	if in.Label != "" {
 		cred.Label = in.Label
@@ -340,8 +361,8 @@ func (a *App) updateCredential(credID string, in CredentialInput) (*Credential, 
 		cred.pinHash = ""
 	}
 	if in.PIN != "" {
-		if err := a.checkPINUnique(cred.SiteID, cred.ID, in.PIN); err != nil {
-			return nil, "", err
+		if err := a.checkPINUnique(cred.SiteID, cred.FileName, cred.ID, in.PIN); err != nil {
+			return nil, "", "", err
 		}
 		cred.pinHash = hashPIN(in.PIN)
 	}
@@ -354,13 +375,20 @@ func (a *App) updateCredential(credID string, in CredentialInput) (*Credential, 
 		cred.qsHash = hashToken(qsPlain)
 	}
 	if cred.pinHash == "" && cred.qsHash == "" {
-		return nil, "", fmt.Errorf("凭证至少保留 PIN 或 QS 密钥之一")
+		return nil, "", "", fmt.Errorf("凭证至少保留 PIN 或 QS 密钥之一")
+	}
+	// 重置 PIN/QS 时一并换短链随机码：旧短链立即失效，
+	// 新短链明文随这次返回展示一次（老凭证也借此补上短链）。
+	shortPlain := ""
+	if in.PIN != "" || in.GenerateQS {
+		shortPlain = randomShortCode()
+		cred.shortHash = hashToken(shortPlain)
 	}
 	if err := a.store.updateCredential(cred); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	saved, _ := a.store.credentialByID(cred.ID)
-	return saved, qsPlain, nil
+	return saved, qsPlain, shortPlain, nil
 }
 
 // 凭证当前是否可用（不含次数检查，次数只在新进入时查）
