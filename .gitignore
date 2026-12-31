@@ -4,3 +4,4 @@
 *.db-shm
 /static-host
 .env
+web/node_modules/

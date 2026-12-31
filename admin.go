@@ -1,29 +1,35 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
 
-//go:embed admin.html
-var adminHTML []byte
+//go:embed all:web/dist
+var adminDist embed.FS
 
 func (a *App) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
+	dist, _ := fs.Sub(adminDist, "web/dist")
+	fileServer := http.FileServer(http.FS(dist))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
+		// React 构建产物（web/dist 已提交进仓库，镜像直接内嵌）；未知路径回退 index.html
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p == "" {
+			p = "index.html"
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(adminHTML)
+		if _, err := fs.Stat(dist, p); err != nil {
+			r.URL.Path = "/"
+		}
+		fileServer.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

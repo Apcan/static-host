@@ -188,6 +188,14 @@ DATA_DIR=./data go run .
 # 公开 http://127.0.0.1:8080 ，管理 http://127.0.0.1:8081
 ```
 
+管理端是 React（`web/`，Vite 构建）。构建产物 `web/dist` 已提交进仓库，
+Go 用 `go:embed` 内嵌，Docker 镜像构建不跑 Node、直接用现成产物。
+改界面后重新构建并提交产物：
+
+```bash
+cd web && npm install && npm run build
+```
+
 ## License
 
 MIT
