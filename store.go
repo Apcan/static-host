@@ -78,7 +78,44 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	// v2 迁移：credentials 加 file_name（空=空间级，老凭证自动视为空间级）
+	// 与 short_code_hash（短链随机码哈希，老凭证为空，重置后生成）。
+	for _, col := range []string{"file_name", "short_code_hash"} {
+		has, err := s.hasColumn("credentials", col)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := s.db.Exec(`ALTER TABLE credentials ADD COLUMN ` + col + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return fmt.Errorf("migrate add %s: %w", col, err)
+			}
+		}
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_cred_short ON credentials(short_code_hash)`); err != nil {
+		return fmt.Errorf("migrate index: %w", err)
+	}
 	return nil
+}
+
+func (s *Store) hasColumn(table, col string) (bool, error) {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == col {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func ts(t time.Time) string { return t.UTC().Format(time.RFC3339) }
@@ -175,6 +212,9 @@ func (s *Store) listSites() ([]*Site, error) {
 		s.db.QueryRow(`SELECT COUNT(*) FROM files WHERE site_id=?`, site.ID).Scan(&site.FileCount)
 		s.db.QueryRow(`SELECT COUNT(*) FROM credentials WHERE site_id=?`, site.ID).Scan(&site.CredCount)
 		s.db.QueryRow(`SELECT COUNT(*) FROM access_logs WHERE site_id=? AND success=1`, site.ID).Scan(&site.AccessHits)
+		var last sql.NullString
+		s.db.QueryRow(`SELECT MAX(ts) FROM access_logs WHERE site_id=? AND success=1`, site.ID).Scan(&last)
+		site.LastAccessAt = parseTS(last)
 	}
 	return out, nil
 }
@@ -246,6 +286,8 @@ func (s *Store) upsertFile(f *FileMeta) error {
 	return err
 }
 func (s *Store) deleteFile(siteID, name string) error {
+	// 文件级凭证随文件一起删，避免留下指向不存在文件的短链
+	s.db.Exec(`DELETE FROM credentials WHERE site_id=? AND file_name=?`, siteID, name)
 	if _, err := s.db.Exec(`DELETE FROM files WHERE site_id=? AND name=?`, siteID, name); err != nil {
 		return err
 	}
@@ -304,7 +346,7 @@ func scanCred(row interface{ Scan(...any) error }) (*Credential, error) {
 	var enabled int
 	var expires, lastUsed sql.NullString
 	var created, updated string
-	err := row.Scan(&c.ID, &c.SiteID, &c.Label, &c.pinHash, &c.qsHash, &enabled, &expires,
+	err := row.Scan(&c.ID, &c.SiteID, &c.FileName, &c.Label, &c.pinHash, &c.qsHash, &c.shortHash, &enabled, &expires,
 		&c.MaxUses, &c.UsedCount, &lastUsed, &created, &updated)
 	if err != nil {
 		return nil, err
@@ -312,6 +354,7 @@ func scanCred(row interface{ Scan(...any) error }) (*Credential, error) {
 	c.Enabled = enabled != 0
 	c.HasPIN = c.pinHash != ""
 	c.HasQSKey = c.qsHash != ""
+	c.HasShort = c.shortHash != ""
 	c.ExpiresAt = parseTS(expires)
 	c.LastUsedAt = parseTS(lastUsed)
 	c.CreatedAt = parseTSVal(created)
@@ -319,7 +362,7 @@ func scanCred(row interface{ Scan(...any) error }) (*Credential, error) {
 	return &c, nil
 }
 
-const credCols = `id,site_id,label,pin_hash,qs_hash,enabled,expires_at,max_uses,used_count,last_used_at,created_at,updated_at`
+const credCols = `id,site_id,file_name,label,pin_hash,qs_hash,short_code_hash,enabled,expires_at,max_uses,used_count,last_used_at,created_at,updated_at`
 
 func (s *Store) listCredentials(siteID string) ([]*Credential, error) {
 	rows, err := s.db.Query(`SELECT `+credCols+` FROM credentials WHERE site_id=? ORDER BY created_at`, siteID)
@@ -345,16 +388,23 @@ func (s *Store) credentialByID(id string) (*Credential, error) {
 	return c, err
 }
 func (s *Store) insertCredential(c *Credential) error {
-	_, err := s.db.Exec(`INSERT INTO credentials(`+credCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		c.ID, c.SiteID, c.Label, c.pinHash, c.qsHash, boolInt(c.Enabled), tsPtr(c.ExpiresAt),
+	_, err := s.db.Exec(`INSERT INTO credentials(`+credCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		c.ID, c.SiteID, c.FileName, c.Label, c.pinHash, c.qsHash, c.shortHash, boolInt(c.Enabled), tsPtr(c.ExpiresAt),
 		c.MaxUses, c.UsedCount, tsPtr(c.LastUsedAt), ts(c.CreatedAt), ts(c.UpdatedAt))
 	return err
 }
 func (s *Store) updateCredential(c *Credential) error {
 	c.UpdatedAt = time.Now()
-	_, err := s.db.Exec(`UPDATE credentials SET label=?,pin_hash=?,qs_hash=?,enabled=?,expires_at=?,max_uses=?,updated_at=? WHERE id=?`,
-		c.Label, c.pinHash, c.qsHash, boolInt(c.Enabled), tsPtr(c.ExpiresAt), c.MaxUses, ts(c.UpdatedAt), c.ID)
+	_, err := s.db.Exec(`UPDATE credentials SET file_name=?,label=?,pin_hash=?,qs_hash=?,short_code_hash=?,enabled=?,expires_at=?,max_uses=?,updated_at=? WHERE id=?`,
+		c.FileName, c.Label, c.pinHash, c.qsHash, c.shortHash, boolInt(c.Enabled), tsPtr(c.ExpiresAt), c.MaxUses, ts(c.UpdatedAt), c.ID)
 	return err
+}
+func (s *Store) credentialByShortHash(hash string) (*Credential, error) {
+	c, err := scanCred(s.db.QueryRow(`SELECT `+credCols+` FROM credentials WHERE short_code_hash=? AND short_code_hash<>''`, hash))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return c, err
 }
 func (s *Store) deleteCredential(id string) error {
 	_, err := s.db.Exec(`DELETE FROM credentials WHERE id=?`, id)

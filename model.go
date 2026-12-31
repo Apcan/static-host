@@ -13,18 +13,19 @@ type Config struct {
 }
 
 type Site struct {
-	ID         string     `json:"id"`
-	Slug       string     `json:"slug"`
-	Title      string     `json:"title"`
-	Mode       string     `json:"mode"` // public | protected
-	EntryFile  string     `json:"entry_file"`
-	Enabled    bool       `json:"enabled"`
-	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
-	FileCount  int        `json:"file_count"`
-	CredCount  int        `json:"credential_count"`
-	AccessHits int        `json:"access_hits"`
+	ID           string     `json:"id"`
+	Slug         string     `json:"slug"`
+	Title        string     `json:"title"`
+	Mode         string     `json:"mode"` // public | protected
+	EntryFile    string     `json:"entry_file"`
+	Enabled      bool       `json:"enabled"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	FileCount    int        `json:"file_count"`
+	CredCount    int        `json:"credential_count"`
+	AccessHits   int        `json:"access_hits"`
+	LastAccessAt *time.Time `json:"last_access_at,omitempty"`
 }
 
 type FileMeta struct {
@@ -53,9 +54,11 @@ type Version struct {
 type Credential struct {
 	ID         string     `json:"id"`
 	SiteID     string     `json:"site_id"`
+	FileName   string     `json:"file_name"` // 空=空间级，非空=只管这个文件
 	Label      string     `json:"label"`
 	HasPIN     bool       `json:"has_pin"`
 	HasQSKey   bool       `json:"has_qs_key"`
+	HasShort   bool       `json:"has_short"` // 是否已有短链（明文只在创建/重置时出现一次）
 	Enabled    bool       `json:"enabled"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	MaxUses    int        `json:"max_uses"`
@@ -64,8 +67,9 @@ type Credential struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 
-	pinHash string
-	qsHash  string
+	pinHash   string
+	qsHash    string
+	shortHash string
 }
 
 type AccessLog struct {

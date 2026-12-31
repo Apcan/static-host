@@ -168,6 +168,7 @@ func mcpToolDefs() []map[string]any {
 			map[string]any{
 				"site_id": prop("string", "site id"), "label": prop("string", "备注名，如 客户A"),
 				"pin": prop("string", "六位数字 PIN，可空"), "generate_qs": prop("boolean", "是否生成 QS 密钥"),
+				"file_name":  prop("string", "只管这个文件时填文件名，空=空间级"),
 				"max_uses":   prop("integer", "最大进入次数，0=不限"),
 				"expires_at": prop("string", "过期时间 RFC3339，可空"),
 			}, []string{"site_id"}),
@@ -272,6 +273,7 @@ func (a *App) callMCPTool(token *MCPToken, name string, rawArgs json.RawMessage)
 		}
 		if _, ok := args["expires_at"]; ok {
 			in.ExpiresAt = parseTimeArg(str("expires_at"))
+			in.ExpiresSet = true
 		} else {
 			if site, _ := a.store.siteByID(id); site != nil {
 				in.ExpiresAt = site.ExpiresAt
@@ -338,7 +340,8 @@ func (a *App) callMCPTool(token *MCPToken, name string, rawArgs json.RawMessage)
 			return nil, err
 		}
 		in := CredentialInput{
-			Label: str("label"), PIN: str("pin"),
+			FileName: str("file_name"),
+			Label:    str("label"), PIN: str("pin"),
 			GenerateQS: args["generate_qs"] == true,
 			ExpiresAt:  parseTimeArg(str("expires_at")),
 		}
@@ -346,12 +349,12 @@ func (a *App) callMCPTool(token *MCPToken, name string, rawArgs json.RawMessage)
 			n := int(v)
 			in.MaxUses = &n
 		}
-		cred, qsPlain, err := a.createCredential(id, in)
+		cred, qsPlain, shortPlain, err := a.createCredential(id, in)
 		if err != nil {
 			return nil, err
 		}
 		audit(cred.Label)
-		return map[string]any{"credential": cred, "qs_key": qsPlain}, nil
+		return credentialResult(a, cred, qsPlain, shortPlain), nil
 	case "update_credential":
 		credID := str("credential_id")
 		existing, _ := a.store.credentialByID(credID)
@@ -373,12 +376,12 @@ func (a *App) callMCPTool(token *MCPToken, name string, rawArgs json.RawMessage)
 			n := int(v)
 			in.MaxUses = &n
 		}
-		cred, qsPlain, err := a.updateCredential(credID, in)
+		cred, qsPlain, shortPlain, err := a.updateCredential(credID, in)
 		if err != nil {
 			return nil, err
 		}
 		audit(cred.Label)
-		return map[string]any{"credential": cred, "qs_key": qsPlain}, nil
+		return credentialResult(a, cred, qsPlain, shortPlain), nil
 	case "delete_credential":
 		audit(str("credential_id"))
 		return map[string]bool{"ok": true}, a.store.deleteCredential(str("credential_id"))

@@ -1,29 +1,35 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 )
 
-//go:embed admin.html
-var adminHTML []byte
+//go:embed all:web/dist
+var adminDist embed.FS
 
 func (a *App) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
+	dist, _ := fs.Sub(adminDist, "web/dist")
+	fileServer := http.FileServer(http.FS(dist))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" {
-			http.NotFound(w, r)
-			return
+		// React 构建产物（web/dist 已提交进仓库，镜像直接内嵌）；未知路径回退 index.html
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p == "" {
+			p = "index.html"
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(adminHTML)
+		if _, err := fs.Stat(dist, p); err != nil {
+			r.URL.Path = "/"
+		}
+		fileServer.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -273,13 +279,13 @@ func (a *App) apiCredentials(w http.ResponseWriter, r *http.Request, siteID stri
 				writeErr(w, 400, err)
 				return
 			}
-			cred, qsPlain, err := a.createCredential(siteID, in)
+			cred, qsPlain, shortPlain, err := a.createCredential(siteID, in)
 			if err != nil {
 				writeErr(w, 400, err)
 				return
 			}
 			a.store.insertAudit("admin", "create_credential", cred.Label)
-			writeJSON(w, 201, map[string]any{"credential": cred, "qs_key": qsPlain})
+			writeJSON(w, 201, credentialResult(a, cred, qsPlain, shortPlain))
 		default:
 			writeErr(w, 405, fmt.Errorf("method not allowed"))
 		}
@@ -293,13 +299,13 @@ func (a *App) apiCredentials(w http.ResponseWriter, r *http.Request, siteID stri
 			writeErr(w, 400, err)
 			return
 		}
-		cred, qsPlain, err := a.updateCredential(credID, in)
+		cred, qsPlain, shortPlain, err := a.updateCredential(credID, in)
 		if err != nil {
 			writeErr(w, 400, err)
 			return
 		}
 		a.store.insertAudit("admin", "update_credential", cred.Label)
-		writeJSON(w, 200, map[string]any{"credential": cred, "qs_key": qsPlain})
+		writeJSON(w, 200, credentialResult(a, cred, qsPlain, shortPlain))
 	case http.MethodDelete:
 		if err := a.store.deleteCredential(credID); err != nil {
 			writeErr(w, 500, err)
@@ -309,6 +315,29 @@ func (a *App) apiCredentials(w http.ResponseWriter, r *http.Request, siteID stri
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	default:
 		writeErr(w, 405, fmt.Errorf("method not allowed"))
+	}
+}
+
+// credentialResult 组装创建/重置凭证的返回：明文（QS/短链码）只在这一次出现。
+// target_path 是这条凭证指向的完整站内路径（文件级带文件名，空间级带入口文件），
+// 前端拼上公开基础 URL 即得可直接复制的访问串。
+func credentialResult(a *App, cred *Credential, qsPlain, shortPlain string) map[string]any {
+	site, _ := a.store.siteByID(cred.SiteID)
+	target := ""
+	if site != nil {
+		if cred.FileName != "" {
+			target = "/" + site.Slug + "/" + cred.FileName
+		} else {
+			target = "/" + site.Slug + "/"
+		}
+	}
+	shortPath := ""
+	if shortPlain != "" {
+		shortPath = "/s/" + shortPlain
+	}
+	return map[string]any{
+		"credential": cred, "qs_key": qsPlain,
+		"short_code": shortPlain, "short_path": shortPath, "target_path": target,
 	}
 }
 

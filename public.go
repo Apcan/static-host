@@ -69,8 +69,9 @@ func (a *App) handlePublic(w http.ResponseWriter, r *http.Request) {
 	a.servePublic(cw, r)
 }
 
-func (a *App) logAccess(r *http.Request, site *Site, cred *Credential, method string, success bool, reason, filePath string, status int, bytes int64) {
-	if site.Mode != "protected" {
+// protected 指这次访问实际是否受限制（文件级或空间级），公开访问不记日志。
+func (a *App) logAccess(r *http.Request, site *Site, cred *Credential, method string, success bool, reason, filePath string, status int, bytes int64, protected bool) {
+	if !protected {
 		return
 	}
 	l := &AccessLog{
@@ -87,6 +88,14 @@ func (a *App) logAccess(r *http.Request, site *Site, cred *Credential, method st
 
 // Referer 里可能带 k，脱敏后再记
 func stripKeyFromURL(u string) string {
+	if i := strings.Index(u, "/s/"); i >= 0 {
+		rest := u[i+3:]
+		if j := strings.IndexAny(rest, "/?&#"); j >= 0 {
+			u = u[:i+3] + "***" + rest[j:]
+		} else {
+			u = u[:i+3] + "***"
+		}
+	}
 	if i := strings.Index(u, "k="); i >= 0 {
 		rest := u[i+2:]
 		if j := strings.IndexAny(rest, "&#"); j >= 0 {
@@ -97,6 +106,37 @@ func stripKeyFromURL(u string) string {
 	return u
 }
 
+// governingCreds 决定某个文件实际受哪组凭证管：
+// 文件单独设了访问限制就以文件级为准（不与空间级叠加）；
+// 没设则看空间模式，受保护时用空间级凭证，公开则不受限。
+func (a *App) governingCreds(site *Site, filePath string) (bool, []*Credential) {
+	creds, _ := a.store.listCredentials(site.ID)
+	var fileCreds, spaceCreds []*Credential
+	for _, c := range creds {
+		if c.FileName == "" {
+			spaceCreds = append(spaceCreds, c)
+		} else if c.FileName == filePath {
+			fileCreds = append(fileCreds, c)
+		}
+	}
+	if len(fileCreds) > 0 {
+		return true, fileCreds
+	}
+	if site.Mode == "protected" {
+		return true, spaceCreds
+	}
+	return false, nil
+}
+
+func credInSet(creds []*Credential, id string) *Credential {
+	for _, c := range creds {
+		if c.ID == id {
+			return c
+		}
+	}
+	return nil
+}
+
 func (a *App) servePublic(w *countingWriter, r *http.Request) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/")
 	if trimmed == "" || trimmed == "favicon.ico" || trimmed == "robots.txt" {
@@ -105,20 +145,24 @@ func (a *App) servePublic(w *countingWriter, r *http.Request) {
 		return
 	}
 	slug, rest, _ := strings.Cut(trimmed, "/")
+	if slug == "s" {
+		a.serveShort(w, r, rest)
+		return
+	}
 	site, err := a.store.siteBySlug(slug)
 	if err != nil || site == nil {
 		securityHeaders(w, false)
 		http.NotFound(w, r) // 不存在的 slug 不记日志，防扫描刷库
 		return
 	}
-	protected := site.Mode == "protected"
 	filePath := rest
 	if filePath == "" {
 		filePath = site.EntryFile
 	}
+	protected, governing := a.governingCreds(site, filePath)
 	// /slug -> /slug/ 保证 HTML 相对链接正确（带 k 时在验证后一并跳转）
 	if rest == "" && !strings.HasSuffix(r.URL.Path, "/") && r.URL.Query().Get("k") == "" && r.Method == http.MethodGet {
-		if !protected || a.cookieCredential(r, site) != nil {
+		if !protected || a.cookieInSet(r, site, governing) != nil {
 			http.Redirect(w, r, "/"+slug+"/", http.StatusFound)
 			return
 		}
@@ -131,7 +175,7 @@ func (a *App) servePublic(w *countingWriter, r *http.Request) {
 		}
 		securityHeaders(w, protected)
 		http.NotFound(w, r)
-		a.logAccess(r, site, nil, "none", false, reason, filePath, 404, w.bytes)
+		a.logAccess(r, site, nil, "none", false, reason, filePath, 404, w.bytes, protected)
 		return
 	}
 
@@ -140,8 +184,8 @@ func (a *App) servePublic(w *countingWriter, r *http.Request) {
 		return
 	}
 
-	// ---- 受保护 ----
-	// 1) QS / Header 密钥
+	// ---- 受保护（文件级或空间级）----
+	// 1) QS / Header 密钥：只认管这个文件的凭证组
 	key, method := "", ""
 	if k := r.URL.Query().Get("k"); k != "" {
 		key, method = k, "qs"
@@ -151,58 +195,24 @@ func (a *App) servePublic(w *countingWriter, r *http.Request) {
 		key, method = strings.TrimPrefix(auth, "Bearer "), "header"
 	}
 	if key != "" {
-		cred := a.credentialByQSKey(site.ID, key)
+		cred := credentialByQSKeyIn(governing, key)
 		if cred == nil {
 			securityHeaders(w, true)
 			a.writePasswordPage(w, r, site, "密钥无效", http.StatusUnauthorized)
-			a.logAccess(r, site, nil, method, false, "invalid_key", filePath, w.status, w.bytes)
+			a.logAccess(r, site, nil, method, false, "invalid_key", filePath, w.status, w.bytes, true)
 			return
 		}
-		if ok, reason := credentialUsable(cred); !ok {
-			securityHeaders(w, true)
-			a.writePasswordPage(w, r, site, "凭证已失效", http.StatusForbidden)
-			a.logAccess(r, site, cred, method, false, reason, filePath, w.status, w.bytes)
-			return
-		}
-		if credentialExhausted(cred) {
-			securityHeaders(w, true)
-			a.writePasswordPage(w, r, site, "访问次数已用完", http.StatusForbidden)
-			a.logAccess(r, site, cred, method, false, "max_uses_reached", filePath, w.status, w.bytes)
-			return
-		}
-		// 文件不存在不消耗次数
-		if meta, _ := a.store.getFile(site.ID, filePath); meta == nil {
-			securityHeaders(w, true)
-			http.NotFound(w, r)
-			a.logAccess(r, site, cred, method, false, "file_not_found", filePath, 404, w.bytes)
-			return
-		}
-		a.store.markCredentialUsed(cred.ID)
-		a.setSessionCookie(w, r, site, cred)
-		raw := r.URL.Query().Get("raw") == "1" || method == "header"
-		isNav := strings.Contains(r.Header.Get("Accept"), "text/html")
-		if method == "qs" && !raw && isNav {
-			// 浏览器导航：跳掉 k 参数，避免密钥留在地址栏/历史/Referer
-			target := "/" + slug + "/"
-			if rest != "" {
-				target = "/" + slug + "/" + rest
-			}
-			securityHeaders(w, true)
-			http.Redirect(w, r, target, http.StatusFound)
-			a.logAccess(r, site, cred, method, true, "", filePath, w.status, w.bytes)
-			return
-		}
-		a.serveFile(w, r, site, filePath, true)
-		a.logAccess(r, site, cred, method, w.status >= 200 && w.status < 400, "", filePath, w.status, w.bytes)
+		a.grantAccess(w, r, site, cred, method, filePath, rest, true)
 		return
 	}
 
-	// 2) cookie 会话
-	if cred := a.cookieCredential(r, site); cred != nil {
+	// 2) cookie 会话：凭证必须在管这个文件的组里，
+	// 文件级 cookie 不能开同空间其他受保护文件。
+	if cred := a.cookieInSet(r, site, governing); cred != nil {
 		if ok, reason := credentialUsable(cred); !ok {
 			securityHeaders(w, true)
 			a.writePasswordPage(w, r, site, "凭证已失效", http.StatusForbidden)
-			a.logAccess(r, site, cred, "cookie", false, reason, filePath, w.status, w.bytes)
+			a.logAccess(r, site, cred, "cookie", false, reason, filePath, w.status, w.bytes, true)
 			return
 		}
 		a.store.touchCredential(cred.ID)
@@ -212,27 +222,166 @@ func (a *App) servePublic(w *countingWriter, r *http.Request) {
 		if !success {
 			reason = "file_not_found"
 		}
-		a.logAccess(r, site, cred, "cookie", success, reason, filePath, w.status, w.bytes)
+		a.logAccess(r, site, cred, "cookie", success, reason, filePath, w.status, w.bytes, true)
 		return
 	}
 
 	// 3) PIN 提交
 	if r.Method == http.MethodPost {
-		a.handlePIN(w, r, site, filePath, rest)
+		a.handlePIN(w, r, site, filePath, rest, governing)
 		return
 	}
 
 	// 4) 无凭证：密码页
 	securityHeaders(w, true)
 	a.writePasswordPage(w, r, site, "", http.StatusUnauthorized)
-	a.logAccess(r, site, nil, "none", false, "no_credential", filePath, w.status, w.bytes)
+	a.logAccess(r, site, nil, "none", false, "no_credential", filePath, w.status, w.bytes, true)
 }
 
-func (a *App) credentialByQSKey(siteID, key string) *Credential {
-	creds, err := a.store.listCredentials(siteID)
-	if err != nil {
-		return nil
+// grantAccess 在密钥/短链验证通过后统一处理可用性、次数、cookie 与跳转。
+// stripKey=true 时浏览器导航跳到不带密钥的地址。
+func (a *App) grantAccess(w *countingWriter, r *http.Request, site *Site, cred *Credential, method, filePath, rest string, stripKey bool) {
+	if ok, reason := credentialUsable(cred); !ok {
+		securityHeaders(w, true)
+		a.writePasswordPage(w, r, site, "凭证已失效", http.StatusForbidden)
+		a.logAccess(r, site, cred, method, false, reason, filePath, w.status, w.bytes, true)
+		return
 	}
+	if credentialExhausted(cred) {
+		securityHeaders(w, true)
+		a.writePasswordPage(w, r, site, "访问次数已用完", http.StatusForbidden)
+		a.logAccess(r, site, cred, method, false, "max_uses_reached", filePath, w.status, w.bytes, true)
+		return
+	}
+	// 文件不存在不消耗次数
+	if meta, _ := a.store.getFile(site.ID, filePath); meta == nil {
+		securityHeaders(w, true)
+		http.NotFound(w, r)
+		a.logAccess(r, site, cred, method, false, "file_not_found", filePath, 404, w.bytes, true)
+		return
+	}
+	a.store.markCredentialUsed(cred.ID)
+	a.setSessionCookie(w, r, site, cred)
+	raw := r.URL.Query().Get("raw") == "1" || method == "header"
+	isNav := strings.Contains(r.Header.Get("Accept"), "text/html")
+	if stripKey && !raw && isNav {
+		// 浏览器导航：跳掉密钥，避免留在地址栏/历史/Referer
+		target := "/" + site.Slug + "/"
+		if rest != "" {
+			target = "/" + site.Slug + "/" + rest
+		}
+		securityHeaders(w, true)
+		http.Redirect(w, r, target, http.StatusFound)
+		a.logAccess(r, site, cred, method, true, "", filePath, w.status, w.bytes, true)
+		return
+	}
+	a.serveFile(w, r, site, filePath, true)
+	a.logAccess(r, site, cred, method, w.status >= 200 && w.status < 400, "", filePath, w.status, w.bytes, true)
+}
+
+// serveShort 处理 /s/<随机码>：随机码只存哈希校验。
+// QS 凭证的短链打开直接放行（验证后跳转到不带码的地址）；
+// PIN 凭证的短链打开进 PIN 页，提交也回到这个地址。
+func (a *App) serveShort(w *countingWriter, r *http.Request, code string) {
+	if code == "" || strings.Contains(code, "/") {
+		securityHeaders(w, false)
+		http.NotFound(w, r)
+		return
+	}
+	cred, err := a.store.credentialByShortHash(hashToken(code))
+	if err != nil || cred == nil {
+		securityHeaders(w, false)
+		http.NotFound(w, r) // 不存在的短链不记日志，防扫描刷库
+		return
+	}
+	site, err := a.store.siteByID(cred.SiteID)
+	if err != nil || site == nil {
+		securityHeaders(w, false)
+		http.NotFound(w, r)
+		return
+	}
+	filePath := cred.FileName
+	rest := cred.FileName
+	if filePath == "" {
+		filePath = site.EntryFile
+		rest = ""
+	}
+	if !site.Enabled || (site.ExpiresAt != nil && time.Now().After(*site.ExpiresAt)) {
+		reason := "site_disabled"
+		if site.Enabled {
+			reason = "site_expired"
+		}
+		securityHeaders(w, true)
+		http.NotFound(w, r)
+		a.logAccess(r, site, cred, "short", false, reason, filePath, 404, w.bytes, true)
+		return
+	}
+	// 这条凭证必须确实管目标文件（空间级短链指向入口文件，
+	// 若入口文件另设了文件级限制，空间级凭证不放行）
+	_, governing := a.governingCreds(site, filePath)
+	if credInSet(governing, cred.ID) == nil {
+		securityHeaders(w, true)
+		a.writePasswordPage(w, r, site, "凭证已失效", http.StatusForbidden)
+		a.logAccess(r, site, cred, "short", false, "scope_mismatch", filePath, w.status, w.bytes, true)
+		return
+	}
+	if r.Method == http.MethodPost {
+		a.handleShortPIN(w, r, site, cred, filePath, rest)
+		return
+	}
+	if cred.qsHash != "" {
+		a.grantAccess(w, r, site, cred, "short", filePath, rest, true)
+		return
+	}
+	// PIN 短链：进 PIN 页
+	securityHeaders(w, true)
+	a.writePasswordPage(w, r, site, "", http.StatusUnauthorized)
+	a.logAccess(r, site, cred, "short", false, "no_credential", filePath, w.status, w.bytes, true)
+}
+
+func (a *App) handleShortPIN(w *countingWriter, r *http.Request, site *Site, cred *Credential, filePath, rest string) {
+	securityHeaders(w, true)
+	limitKey := a.clientIP(r) + "|" + site.Slug + "|" + cred.ID
+	if a.limiter.isLocked(limitKey) {
+		a.writePasswordPage(w, r, site, "尝试次数过多，请稍后再试", http.StatusTooManyRequests)
+		a.logAccess(r, site, cred, "pin", false, "locked", filePath, w.status, w.bytes, true)
+		return
+	}
+	r.ParseForm()
+	pin := strings.TrimSpace(r.FormValue("pin"))
+	if cred.pinHash == "" || !verifyPIN(pin, cred.pinHash) {
+		a.limiter.recordFailure(limitKey)
+		a.writePasswordPage(w, r, site, "密码不正确", http.StatusUnauthorized)
+		a.logAccess(r, site, cred, "pin", false, "invalid_pin", filePath, w.status, w.bytes, true)
+		return
+	}
+	a.finishPIN(w, r, site, cred, filePath, rest, limitKey)
+}
+
+// finishPIN 是 PIN 验证通过后的统一收尾（老地址与短链共用）。
+func (a *App) finishPIN(w *countingWriter, r *http.Request, site *Site, matched *Credential, filePath, rest, limitKey string) {
+	if ok, reason := credentialUsable(matched); !ok {
+		a.writePasswordPage(w, r, site, "凭证已失效", http.StatusForbidden)
+		a.logAccess(r, site, matched, "pin", false, reason, filePath, w.status, w.bytes, true)
+		return
+	}
+	if credentialExhausted(matched) {
+		a.writePasswordPage(w, r, site, "访问次数已用完", http.StatusForbidden)
+		a.logAccess(r, site, matched, "pin", false, "max_uses_reached", filePath, w.status, w.bytes, true)
+		return
+	}
+	a.limiter.recordSuccess(limitKey)
+	a.store.markCredentialUsed(matched.ID)
+	a.setSessionCookie(w, r, site, matched)
+	target := "/" + site.Slug + "/"
+	if rest != "" {
+		target = "/" + site.Slug + "/" + rest
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+	a.logAccess(r, site, matched, "pin", true, "", filePath, w.status, w.bytes, true)
+}
+
+func credentialByQSKeyIn(creds []*Credential, key string) *Credential {
 	h := hashToken(key)
 	for _, c := range creds {
 		if c.qsHash != "" && c.qsHash == h {
@@ -242,7 +391,13 @@ func (a *App) credentialByQSKey(siteID, key string) *Credential {
 	return nil
 }
 
-func (a *App) cookieName(site *Site) string { return "sh_" + site.ID[:8] }
+func (a *App) cookieName(site *Site) string {
+	id := site.ID
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	return "sh_" + id
+}
 
 func (a *App) setSessionCookie(w http.ResponseWriter, r *http.Request, site *Site, cred *Credential) {
 	hours := a.settings().SessionHours
@@ -257,6 +412,15 @@ func (a *App) setSessionCookie(w http.ResponseWriter, r *http.Request, site *Sit
 		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// cookieInSet 返回 cookie 对应的凭证，前提是它在管当前文件的凭证组里。
+func (a *App) cookieInSet(r *http.Request, site *Site, governing []*Credential) *Credential {
+	cred := a.cookieCredential(r, site)
+	if cred == nil {
+		return nil
+	}
+	return credInSet(governing, cred.ID)
 }
 
 func (a *App) cookieCredential(r *http.Request, site *Site) *Credential {
@@ -275,19 +439,18 @@ func (a *App) cookieCredential(r *http.Request, site *Site) *Credential {
 	return cred
 }
 
-func (a *App) handlePIN(w *countingWriter, r *http.Request, site *Site, filePath, rest string) {
+func (a *App) handlePIN(w *countingWriter, r *http.Request, site *Site, filePath, rest string, governing []*Credential) {
 	securityHeaders(w, true)
-	limitKey := a.clientIP(r) + "|" + site.Slug
+	limitKey := a.clientIP(r) + "|" + site.Slug + "|" + filePath
 	if a.limiter.isLocked(limitKey) {
 		a.writePasswordPage(w, r, site, "尝试次数过多，请稍后再试", http.StatusTooManyRequests)
-		a.logAccess(r, site, nil, "pin", false, "locked", filePath, w.status, w.bytes)
+		a.logAccess(r, site, nil, "pin", false, "locked", filePath, w.status, w.bytes, true)
 		return
 	}
 	r.ParseForm()
 	pin := strings.TrimSpace(r.FormValue("pin"))
-	creds, _ := a.store.listCredentials(site.ID)
 	var matched *Credential
-	for _, c := range creds {
+	for _, c := range governing {
 		if c.pinHash != "" && verifyPIN(pin, c.pinHash) {
 			matched = c
 			break
@@ -296,28 +459,10 @@ func (a *App) handlePIN(w *countingWriter, r *http.Request, site *Site, filePath
 	if matched == nil {
 		a.limiter.recordFailure(limitKey)
 		a.writePasswordPage(w, r, site, "密码不正确", http.StatusUnauthorized)
-		a.logAccess(r, site, nil, "pin", false, "invalid_pin", filePath, w.status, w.bytes)
+		a.logAccess(r, site, nil, "pin", false, "invalid_pin", filePath, w.status, w.bytes, true)
 		return
 	}
-	if ok, reason := credentialUsable(matched); !ok {
-		a.writePasswordPage(w, r, site, "凭证已失效", http.StatusForbidden)
-		a.logAccess(r, site, matched, "pin", false, reason, filePath, w.status, w.bytes)
-		return
-	}
-	if credentialExhausted(matched) {
-		a.writePasswordPage(w, r, site, "访问次数已用完", http.StatusForbidden)
-		a.logAccess(r, site, matched, "pin", false, "max_uses_reached", filePath, w.status, w.bytes)
-		return
-	}
-	a.limiter.recordSuccess(limitKey)
-	a.store.markCredentialUsed(matched.ID)
-	a.setSessionCookie(w, r, site, matched)
-	target := "/" + site.Slug + "/"
-	if rest != "" {
-		target = "/" + site.Slug + "/" + rest
-	}
-	http.Redirect(w, r, target, http.StatusSeeOther)
-	a.logAccess(r, site, matched, "pin", true, "", filePath, w.status, w.bytes)
+	a.finishPIN(w, r, site, matched, filePath, rest, limitKey)
 }
 
 func (a *App) serveFile(w *countingWriter, r *http.Request, site *Site, filePath string, protected bool) {
